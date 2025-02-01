@@ -1,0 +1,11 @@
+pandas==2.2.2
+pyarrow
+ray==2.37.0
+typer
+dm_tree
+scikit-image
+pettingzoo
+tqdm==4.67.0
+torch==2.5.0
+torchaudio==2.5.0
+torchvision==0.20.0

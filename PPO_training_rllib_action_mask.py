@@ -1,0 +1,378 @@
+import argparse
+import pandas as pd
+import numpy as np
+from ray.tune.registry import register_env
+from ray.rllib.env import PettingZooEnv
+from RMSEnvironment.env import RMS_env
+from ray.tune.logger import UnifiedLogger
+from ray.rllib.models import ModelCatalog
+from ray.rllib.algorithms.ppo.ppo import PPOConfig
+from ray.rllib.models.catalog import ModelCatalog
+from tqdm import tqdm  # For progress bar
+import ray
+import os
+import tempfile
+from datetime import datetime
+import torch.nn.functional as F
+from  gymnasium.spaces import Box, Discrete, Dict  
+from ray.rllib.algorithms.callbacks import DefaultCallbacks
+import torch.nn as nn
+from ray.rllib.models.torch.torch_modelv2 import TorchModelV2
+from ray.rllib.utils.framework import try_import_torch
+torch, nn = try_import_torch()
+
+
+class CustomModelRCF(TorchModelV2, nn.Module):
+    def __init__(self, obs_space, action_space, num_outputs, model_config, name):
+        TorchModelV2.__init__(self, obs_space, action_space, num_outputs, model_config, name)
+        nn.Module.__init__(self)
+
+        # Define the network layers for RCF
+        self.fc1 = nn.Linear(obs_space['observation'].shape[0], model_config["fcnet_hiddens"][0])
+        self.fc2 = nn.Linear(model_config["fcnet_hiddens"][0], model_config["fcnet_hiddens"][1])
+        self.fc3 = nn.Linear(model_config["fcnet_hiddens"][1], model_config["fcnet_hiddens"][2])
+        self.fc4 = nn.Linear(model_config["fcnet_hiddens"][2], num_outputs)
+        
+
+        # Define a separate layer for the value function
+        self.value_branch = nn.Linear(model_config["fcnet_hiddens"][2], 1)
+
+    def forward(self, input_dict, state, seq_lens):
+        # Extract observation and action mask
+        observation = input_dict["obs"]["observation"]
+        action_mask = input_dict["obs"]["action_mask"]
+
+        # Forward pass through the network
+        x = F.relu(self.fc1(observation))
+        x = F.relu(self.fc2(x))
+        x = F.relu(self.fc3(x))
+        self._features = x  # Save features for value function
+        logits = self.fc4(x)
+
+        # Apply the action mask
+        inf_mask = torch.clamp((1.0 - action_mask) * -1e9, min=-1e9, max=0.0)
+        masked_logits = logits + inf_mask
+
+        return masked_logits, state
+
+    def value_function(self):
+        return torch.squeeze(self.value_branch(self._features), -1)
+
+class CustomModelSCD(TorchModelV2, nn.Module):
+    def __init__(self, obs_space, action_space, num_outputs, model_config, name):
+        TorchModelV2.__init__(self, obs_space, action_space, num_outputs, model_config, name)
+        nn.Module.__init__(self)
+
+        # Define the network layers for SCD
+        self.fc1 = nn.Linear(obs_space['observation'].shape[0], model_config["fcnet_hiddens"][0])
+        self.fc2 = nn.Linear(model_config["fcnet_hiddens"][0], model_config["fcnet_hiddens"][1])
+        self.fc3 = nn.Linear(model_config["fcnet_hiddens"][1], model_config["fcnet_hiddens"][2])
+        self.fc4 = nn.Linear(model_config["fcnet_hiddens"][2], num_outputs)
+        # Define a separate layer for the value function
+        self.value_branch = nn.Linear(model_config["fcnet_hiddens"][2], 1)
+
+    def forward(self, input_dict, state, seq_lens):
+        # Extract observation and action mask
+        observation = input_dict["obs"]["observation"]
+        action_mask = input_dict["obs"]["action_mask"]
+
+        # Forward pass through the network
+        x = F.relu(self.fc1(observation))
+        x = F.relu(self.fc2(x))
+        x = F.relu(self.fc3(x))
+        self._features = x  # Save features for value function
+        logits = self.fc4(x)
+
+
+        # Apply the action mask
+        inf_mask = torch.clamp((1.0 - action_mask) * -1e9, min=-1e9, max=0.0)
+        masked_logits = logits 
+
+        return masked_logits, state
+
+    def value_function(self):
+        return torch.squeeze(self.value_branch(self._features), -1)
+
+# Define your custom callback class
+class CustomMetricCallbacks(DefaultCallbacks):
+    def on_episode_end(self, *, worker, base_env, policies, episode, **kwargs):
+        # Assuming you are interested in an attribute from the environment called 'custom_metric_value'
+        env = base_env.get_sub_environments()[0].env  # Access the actual environment instance
+        if hasattr(env, 'total_tardiness_cost'):
+            # Retrieve the custom metric value from the environment
+            total_tardiness_cost = env.total_tardiness_cost
+
+            # Log the custom metric to the episode (it will be available in the evaluation results)
+            episode.custom_metrics["total_tardiness_cost"] = total_tardiness_cost
+        
+        else:
+            print("Warning: The environment does not have the attribute 'total_tardiness_cost'")
+
+def custom_log_creator(custom_path, custom_str):
+
+    timestr = datetime.today().strftime("%Y-%m-%d_%H-%M-%S")
+    logdir_prefix = "{}_{}".format(custom_str, timestr)
+
+    def logger_creator(config):
+
+        if not os.path.exists(custom_path):
+            os.makedirs(custom_path)
+        logdir = tempfile.mkdtemp(prefix=logdir_prefix, dir=custom_path)
+        return UnifiedLogger(config, logdir, loggers=None)
+
+    return logger_creator
+
+parser = argparse.ArgumentParser()
+parser.add_argument(
+    "--num-env-runners",
+    type=int,
+    default=2,
+    help="Number of environment runners to use for training."
+)
+parser.add_argument(
+    "--gamma",
+    type=float,
+    default=0.98,
+    help="Discount factor for the reward (gamma)."
+)
+parser.add_argument(
+    "--learning-rate-rcf",
+    type=float,
+    default=1e-4,
+    help="Learning rate for the RCF policy."
+)
+parser.add_argument(
+    "--learning-rate-scd",
+    type=float,
+    default=1e-4,
+    help="Learning rate for the SCD policy."
+)
+parser.add_argument(
+    "--evaluation-num-env-runners",
+    type=int,
+    default=4,
+    help="Number of environment runners to use for evaluation."
+)
+parser.add_argument(
+    "--fcnet-hiddens",
+    nargs='+',
+    type=int,
+    default=[100, 100, 100],
+    help="List of hidden layer sizes for the fully connected network."
+)
+
+
+if __name__ == "__main__":
+    args = parser.parse_args()
+
+
+    # Initialize Ray
+    ray.init(log_to_driver=True)
+    # Define environment creators
+    def train_env_creator(args):
+        return PettingZooEnv(
+            RMS_env.env(
+                instances_data_path='train_instances.csv',
+                setupTime=60,
+                job_list_path="AllJobSet_pd.csv"
+            )
+        )
+
+    def eval_env_creator(args):
+        return PettingZooEnv(
+            RMS_env.env(
+                instances_data_path='test_instances.csv',
+                setupTime=60,
+                job_list_path="AllJobSet_pd.csv"
+            )
+        )
+
+    # Register environments
+    register_env("RMS_train", train_env_creator)
+    register_env("RMS_eval", eval_env_creator)
+
+    ModelCatalog.register_custom_model("custom_model_rcf", CustomModelRCF)
+    ModelCatalog.register_custom_model("custom_model_scd", CustomModelSCD)
+
+
+
+    # Map agent to policy
+    def agent_to_policy_map(agent_id):
+        if agent_id == "RCF":
+            return "RCF"
+        elif agent_id == "SCD":
+            return "SCD"
+        else:
+            raise ValueError(f"Unknown agent type: {agent_id}")
+
+    # Configure PPO algorithm
+    config = (
+        PPOConfig()
+        .environment("RMS_train", disable_env_checking=True)
+        .env_runners(num_env_runners=args.num_env_runners, num_gpus_per_env_runner=0,batch_mode="truncate_episodes")
+        .multi_agent(
+        policies={
+            "RCF": (
+                None,
+                Dict(
+                {
+                "observation": Box(low=0.0, high=1.0, shape=(16,), dtype=np.float64),
+                "action_mask": Box(low=0, high=1, shape=(4,), dtype=np.int8)  # Action mask for RCF with 4 possible actions
+                }),
+                Discrete(4),
+                {
+                    "model": {
+                        "custom_model": "custom_model_rcf",  # Specify the custom model for RCF
+                    },
+                    #"lr": args.learning_rate_rcf
+                },
+            ),
+            "SCD": (
+                None,
+                Dict(
+                {
+                "observation":Box(low=0.0, high=1.0, shape=(31,), dtype=np.float64),
+                "action_mask": Box(low=0, high=1, shape=(8,), dtype=np.int8)  # Action mask for SCD with 8 possible actions
+
+                }),
+                Discrete(8),
+                {
+                    "model": {
+                        "custom_model": "custom_model_scd",  # Specify the custom model for SCD
+                    },
+                    #"lr": args.learning_rate_scd
+                },
+
+            ),
+        },
+            policy_mapping_fn=lambda agent_id, *args, **kwargs: agent_to_policy_map(agent_id),
+        )
+        .framework("torch")
+        .experimental(_disable_preprocessor_api=True)
+        .training(
+            gamma=args.gamma,
+            model={
+                "fcnet_hiddens": args.fcnet_hiddens,
+            },
+            lr=2.5e-3,
+            lr_schedule=[
+                [0, 2.5e-3],
+                [336000, 2.5e-4],
+                [4000000, 2.5e-5],
+                [67200000, 1e-5],
+ 	       [672000000, 1e-6],
+            ],
+            
+        ).api_stack(enable_rl_module_and_learner=False, enable_env_runner_and_connector_v2=False)
+        .evaluation(
+            evaluation_interval=None,  # We will manually trigger evaluations
+            evaluation_duration=24,  # Run 24 episodes during evaluation
+            evaluation_duration_unit="episodes",
+            evaluation_parallel_to_training=False,  # Sequential evaluation
+            evaluation_config={
+                "env": "RMS_eval",  # Evaluation environment
+                "explore": False,  # Disable exploration during evaluation
+            },
+            evaluation_num_env_runners=args.evaluation_num_env_runners  # Use a single worker for evaluation
+        )
+        .callbacks(CustomMetricCallbacks)  # Register the custom callback
+    )
+
+    # # Initialize the A2C algorithm
+    algo = config.build(logger_creator=custom_log_creator("ray_results", f'PPO'))
+    
+    # # reload pre-trained model
+    # checkpoint_path = "/home/wael/myprojects/pettingZooTuto/checkpoints_best_with_more_exploration_SCD_lr1e-06_RCF_lr1e-05"  # Replace with the correct path to your checkpoint
+    # algo = config.build()
+    # algo.restore(checkpoint_path)
+
+    
+    # Training parameters
+    num_epochs = 5000
+    epochs_for_decay = int(0.7 * num_epochs)  # 70% of total epochs (3500)
+    initial_entropy = 0.01
+    final_entropy = 0.001
+    df = pd.DataFrame(columns=["average_ep_reward_RCF", "average_ep_reward_SCD", "average_total_tardiness_cost"])
+    csv_file_path = f"results_PPO.csv"
+
+    best_total_tardiness_cost = float("inf")  # Start with infinity (no best value yet)
+
+    # Training loop with entropy coefficient scheduling
+    for epoch in tqdm(range(num_epochs)):
+        # Compute the entropy coefficient based on the epoch
+        if epoch < epochs_for_decay:
+            # Linear decay of entropy coefficient
+            entropy_coeff = initial_entropy - (epoch / epochs_for_decay) * (initial_entropy - final_entropy)
+        else:
+            # Keep it at the final value for the last 30% of epochs
+            entropy_coeff = final_entropy
+
+        # Update the algorithm with the new entropy coefficient
+        algo.config["entropy_coeff"] = entropy_coeff
+
+
+        # Track completed episodes
+        completed_episodes = 0
+        while completed_episodes < 56:
+            result = algo.train()
+            completed_episodes += result["env_runners"]["episodes_this_iter"]
+
+
+        # Run evaluation
+        eval_results = algo.evaluate()
+        total_tardiness_cost = []
+        total_SCD_rewards = []
+        total_RCF_rewards = []
+        # Load the environment for inference
+        env = eval_env_creator(None)
+
+        # Run inference
+        env.reset()
+        env = env.env
+
+        for _ in tqdm(range(24)):
+            RCF_episode_reward = 0
+            env.reset(seed=42)
+            for agent in env.agent_iter():
+                observation, reward, termination, truncation, info= env.last()
+
+                if termination or truncation:
+                        action = None
+                else:
+                    policy_id = agent_to_policy_map(agent)
+                    policy = algo.get_policy(policy_id)
+                    # Compute action using the policy
+                    # Wrap observation to match the expected format
+                    obs_wrapped = {
+                        "observation": observation["observation"],
+                        "action_mask": observation["action_mask"]
+                    }
+                    # Compute action using the policy
+                    action, _, _ = policy.compute_single_action(
+                        obs_wrapped,
+                        explore=False  # Disable exploration during inference
+                    )
+                env.step(action)
+            total_RCF_rewards.append(sum(env.list_of_RCF_rewards)/len(env.list_of_RCF_rewards))
+            total_SCD_rewards.append(sum(env.list_of_SCD_rewards)/len(env.list_of_SCD_rewards))
+            total_tardiness_cost.append(env.total_tardiness_cost)
+        # Calculate and print the mean tardiness cost
+        print("Mean Total Tardiness Cost:", sum(total_tardiness_cost) / len(total_tardiness_cost))
+
+        current_tardiness_cost = sum(total_tardiness_cost) / len(total_tardiness_cost)
+
+        df = pd.concat([df, pd.DataFrame([{
+        "average_ep_reward_RCF": sum(total_RCF_rewards)/len(total_RCF_rewards),
+        "average_ep_reward_SCD": sum(total_SCD_rewards)/len(total_SCD_rewards),
+        "average_total_tardiness_cost": current_tardiness_cost
+        }])], ignore_index=True)
+        df.to_csv(csv_file_path, index=False)
+
+        # Check if this is the best value so far
+        if current_tardiness_cost < best_total_tardiness_cost:
+            best_total_tardiness_cost = current_tardiness_cost
+            checkpoint_path = algo.save("checkpoints")
+            print(f"New best tardiness cost: {best_total_tardiness_cost:.6f}.")
+
+    # Shutdown Ray
+    ray.shutdown()
