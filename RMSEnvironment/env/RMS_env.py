@@ -49,11 +49,12 @@ class RMSEnv(AECEnv):
                  "is_parallelizable": False,
                  }
 
-    def __init__(self, instances_data_path: str, setupTime: int,  job_list_path: str):
+    def __init__(self, instances_data_path: str, setupTime: int,  job_list_path: str, breakdown_on: bool):
         super().__init__()
         self.nprc =3
         self.nrm = 3
         self.factor = 1.5
+        self.breakdown_on = breakdown_on
         self.total_tardiness_cost = 0
         self.list_of_SCD_rewards = []
         self.list_of_RCF_rewards = []
@@ -132,14 +133,14 @@ class RMSEnv(AECEnv):
         #     min_duration=500,
         #     max_duration=2000,
         # )
-    #     self.breakdown_events = self.generate_breakdowns_from_arrivals(
-    #     arrival_times=self.jobs_dataframe['arrival time'].astype(int).tolist(),
-    #     buffer_idx = 0,
-    #     # lam= 1500.0,
-    #     # downtime_ratio = 1,
-    #     # seed= 42
-    # )
-        self.breakdown_events = []
+        self.breakdown_events = self.generate_breakdowns_from_arrivals(
+        arrival_times=self.jobs_dataframe['arrival time'].astype(int).tolist(),
+        buffer_idx = 0,
+        # lam= 1500.0,
+        # downtime_ratio = 1,
+        # seed= 42
+    )
+        # self.breakdown_events = []
         # Optionally, log the breakdown events
         # print(f"length of the generated breakdown events: {len(self.breakdown_events)}")
         
@@ -218,13 +219,13 @@ class RMSEnv(AECEnv):
             # Initialize an empty list to store buffer indices affected by breakdowns
             buffer_off_index_list = []
 
-            # Iterate through the list of breakdown events
-            for start_time, end_time, buffer_index in self.breakdown_events:
+            # # Iterate through the list of breakdown events
+            # for start_time, end_time, buffer_index in self.breakdown_events:
 
-                # Check if the system time falls within the breakdown period
-                if start_time <= self.system_time <= end_time:
-                    # Add the buffer index to the list
-                    buffer_off_index_list.append(buffer_index)
+            #     # Check if the system time falls within the breakdown period
+            #     if start_time <= self.system_time <= end_time:
+            #         # Add the buffer index to the list
+            #         buffer_off_index_list.append(buffer_index)
           
             for buffer_idx in range(len(self.RMS.job_buffers.job_buffers)):
                 if len(self.RMS.job_buffers.job_buffers[buffer_idx]) == 0:
@@ -325,10 +326,11 @@ class RMSEnv(AECEnv):
             
             # Initialize an empty list to store buffer indices affected by breakdowns
             buffers_blocked_index_list, buffers_empty_index_list = [], []
-            # if self.completed_jobs >= self.number_of_jobs/3:
-            #     if self.half_time==0:
-            #         self.half_time = self.system_time
-            #     buffers_blocked_index_list.append(0)
+            if self.breakdown_on:
+                if self.completed_jobs >= self.number_of_jobs/3:
+                    if self.half_time==0:
+                        self.half_time = self.system_time
+                    buffers_blocked_index_list.append(0)
             # # Iterate through the list of breakdown events
             # for start_time, end_time, buffer_index in self.breakdown_events:
 
@@ -447,12 +449,13 @@ class RMSEnv(AECEnv):
                     self.RMS.finished_jobs.append(job)
 
                 assert len(self.RMS.work_in_progress_jobs) == 0
-                
-                # self.MAX_TIME_HORIZON = self.system_time
-                # percentage = self.calculate_breakdown_percentage()
-                # self.RMS.percentage_breakdowns = self.RMS.percentage_breakdowns + (self.RMS.buffer_selected_blocked/self.RMS.all_reconfigurations)*100
-                # print(f"Breakdown percentage: {(self.RMS.buffer_selected_blocked/self.RMS.all_reconfigurations)*100:.2f}%")
-                # self.plot_breakdowns_events(self.executed_instances, max(end_time for _, end_time, _ in self.breakdown_events))
+                if self.breakdown_on:
+                    self.MAX_TIME_HORIZON = self.system_time
+                    percentage = self.calculate_breakdown_percentage()
+                    self.RMS.percentage_breakdowns = self.RMS.percentage_breakdowns + (self.RMS.buffer_selected_blocked/self.RMS.all_reconfigurations)*100
+                    print(f"Buffer selection breakdown:{(self.RMS.buffer_selected_blocked/self.RMS.all_reconfigurations)*100:.2f}%")
+                    print(f"Breakdown percentage: {percentage:.2f}%")
+                    self.plot_breakdowns_events(self.executed_instances, max(end_time for _, end_time, _ in self.breakdown_events))
 
         self._accumulate_rewards()
 
@@ -476,10 +479,10 @@ class RMSEnv(AECEnv):
             raise ValueError("Final system time must be greater than 0.")
 
         # Calculate the total breakdown time
-        total_breakdown_time = sum(end_time - start_time for start_time, end_time, _ in self.breakdown_events)
+        total_breakdown_time = self.system_time - self.half_time
 
         # Compute the percentage
-        breakdown_percentage = (max(end_time for _, end_time, _ in self.breakdown_events) / self.system_time) * 100
+        breakdown_percentage = (total_breakdown_time / self.system_time) * 100
 
         return breakdown_percentage
 
@@ -613,17 +616,17 @@ class RMSEnv(AECEnv):
                 'tab:cyan', 'tab:olive', 'tab:pink', 'tab:brown', 'tab:gray']
 
         # Plot each breakdown event
-        for start_time, end_time, buffer_index in [(self.half_time, self.half_time*10, 0)]:
+        for start_time, end_time, buffer_index in [(self.half_time, self.system_time, 0)]:
             ax.plot([start_time, end_time], [buffer_index, buffer_index],
                     lw=6, color=colors[buffer_index % len(colors)])
 
         # Add a placeholder for buffers without events (to ensure they appear in the plot)
         for buffer_index in y_labels:
-            if not any(event[2] == buffer_index for event in [(self.half_time, self.half_time*10, 0)]):
+            if not any(event[2] == buffer_index for event in [(self.half_time, self.system_time, 0)]):
                 ax.plot([], [], lw=6, color=colors[buffer_index % len(colors)], label=f"Buffer {buffer_index} (no events)")
 
         # Highlight the max_time_breakdowns value
-        ax.axvline(x=max_time_breakdowns, color='black', linestyle='--', linewidth=2, label=f"Max Breakdown Time ({max_time_breakdowns})")
+        ax.axvline(x=self.system_time, color='black', linestyle='--', linewidth=2, label=f"Max Breakdown Time ({self.system_time})")
 
         # Adding details to the plot
         ax.set_xlim(0, self.MAX_TIME_HORIZON)

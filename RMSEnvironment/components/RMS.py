@@ -143,99 +143,90 @@ class RMS:
     def generate_reconfiguration(self, strategy: int, system_time: int, buffer_off_index_list: list[int]) -> int:
         """
         Generate the reconfiguration decision based on the selected strategy.
-
-        Parameters:
-        ----------
-        strategy : int
-            The strategy to use for reconfiguration.
-        system_time : int
-            The current system time used to calculate tardiness or safe time of jobs.
-        buffer_off_index_list : list[int]
-            A list of buffer indices that are currently off and should not be considered.
-
-        Returns:
-        -------
-        int
-            The index of the buffer that requires reconfiguration based on the selected strategy.
         """
-        self.all_reconfigurations = self.all_reconfigurations + 1
-        # Selects the buffer with the highest total tardiness across all jobs.
+        self.all_reconfigurations += 1
+
         if strategy == 0:
             total_unit_tardiness_for_all_buffers = []
+            total_unit_tardiness_for_buffers_not_blocked = []
             for buffer_index, buffer_i in enumerate(self.job_buffers.job_buffers):
-                if buffer_index in buffer_off_index_list or len(buffer_i) == 0:
-                    total_unit_tardiness_for_all_buffers.append(float('-inf'))
-                    continue
+                all_val = float('-inf')
+                not_blocked_val = float('-inf')
+                if len(buffer_i) > 0:
+                    total_tardiness = sum(job.calculate_tardiness(system_time) for job in buffer_i)
+                    all_val = total_tardiness
+                    if buffer_index not in buffer_off_index_list:
+                        not_blocked_val = total_tardiness
+                total_unit_tardiness_for_all_buffers.append(all_val)
+                total_unit_tardiness_for_buffers_not_blocked.append(not_blocked_val)
 
-                total_unit_tardiness_for_buffer_i = 0
-                for job in buffer_i:
-                    tardiness = job.calculate_tardiness(system_time)
-                    total_unit_tardiness_for_buffer_i += tardiness
-                total_unit_tardiness_for_all_buffers.append(total_unit_tardiness_for_buffer_i)
+            selected_index = total_unit_tardiness_for_buffers_not_blocked.index(
+                max(total_unit_tardiness_for_buffers_not_blocked)
+            )
+            selected_index_from_all_buffers = total_unit_tardiness_for_all_buffers.index(
+                max(total_unit_tardiness_for_all_buffers)
+            )
 
-            selected_index = total_unit_tardiness_for_all_buffers.index(max(total_unit_tardiness_for_all_buffers))
-            if selected_index in buffer_off_index_list:
-                self.buffer_selected_blocked = self.buffer_selected_blocked +1
-            return selected_index
-
-        # Selects the buffer with the highest average tardiness.
-        if strategy == 1:
-            avg_total_unit_tardiness_for_all_buffers = []
+        elif strategy == 1:
+            avg_tardiness_all_buffers = []
+            avg_tardiness_not_blocked = []
             for buffer_index, buffer_i in enumerate(self.job_buffers.job_buffers):
-                if buffer_index in buffer_off_index_list or len(buffer_i) == 0:
-                    avg_total_unit_tardiness_for_all_buffers.append(float('-inf'))
-                    continue
+                all_val = float('-inf')
+                not_blocked_val = float('-inf')
+                if len(buffer_i) > 0:
+                    total_tardiness = sum(job.calculate_tardiness(system_time) for job in buffer_i)
+                    avg_tardiness = total_tardiness / len(buffer_i)
+                    all_val = avg_tardiness
+                    if buffer_index not in buffer_off_index_list:
+                        not_blocked_val = avg_tardiness
+                avg_tardiness_all_buffers.append(all_val)
+                avg_tardiness_not_blocked.append(not_blocked_val)
 
-                avg_total_unit_tardiness_for_buffer_i = 0
-                for job in buffer_i:
-                    tardiness = job.calculate_tardiness(system_time)
-                    avg_total_unit_tardiness_for_buffer_i += tardiness
-                average_tardiness = (avg_total_unit_tardiness_for_buffer_i / len(buffer_i)) if len(buffer_i) != 0 else 0
-                avg_total_unit_tardiness_for_all_buffers.append(average_tardiness)
+            selected_index = avg_tardiness_not_blocked.index(max(avg_tardiness_not_blocked))
+            selected_index_from_all_buffers = avg_tardiness_all_buffers.index(max(avg_tardiness_all_buffers))
 
-            selected_index = avg_total_unit_tardiness_for_all_buffers.index(max(avg_total_unit_tardiness_for_all_buffers))
-            if selected_index in buffer_off_index_list:
-                self.buffer_selected_blocked = self.buffer_selected_blocked +1
-            return selected_index
-
-        # Selects the buffer with the largest number of jobs.
-        if strategy == 2:
-            number_job_for_all_buffers = []
+        elif strategy == 2:
+            num_jobs_all_buffers = []
+            num_jobs_not_blocked = []
             for buffer_index, buffer_i in enumerate(self.job_buffers.job_buffers):
-                if buffer_index in buffer_off_index_list or len(buffer_i) == 0:
-                    number_job_for_all_buffers.append(float('-inf'))
-                    continue
+                all_val = float('-inf')
+                not_blocked_val = float('-inf')
+                if len(buffer_i) > 0:
+                    num_jobs = len(buffer_i)
+                    all_val = num_jobs
+                    if buffer_index not in buffer_off_index_list:
+                        not_blocked_val = num_jobs
+                num_jobs_all_buffers.append(all_val)
+                num_jobs_not_blocked.append(not_blocked_val)
 
-                number_job_for_all_buffers.append(len(buffer_i))
+            selected_index = num_jobs_not_blocked.index(max(num_jobs_not_blocked))
+            selected_index_from_all_buffers = num_jobs_all_buffers.index(max(num_jobs_all_buffers))
 
-            selected_index = number_job_for_all_buffers.index(max(number_job_for_all_buffers))
-            if selected_index in buffer_off_index_list:
-                self.buffer_selected_blocked = self.buffer_selected_blocked +1
-            return selected_index
-
-        # Selects the buffer with the least remaining safe time.
-        if strategy == 3:
-            avg_total_safe_time_for_all_buffers = []
+        elif strategy == 3:
+            avg_safe_time_all_buffers = []
+            avg_safe_time_not_blocked = []
             for buffer_index, buffer_i in enumerate(self.job_buffers.job_buffers):
-                if buffer_index in buffer_off_index_list or len(buffer_i) == 0:
-                    avg_total_safe_time_for_all_buffers.append(float('inf'))
-                    continue
+                all_val = float('inf')
+                not_blocked_val = float('inf')
+                if len(buffer_i) > 0:
+                    total_safe_time = sum(job.dueDate - sum(job.operationTimes) - system_time for job in buffer_i)
+                    avg_safe = total_safe_time / len(buffer_i)
+                    all_val = avg_safe
+                    if buffer_index not in buffer_off_index_list:
+                        not_blocked_val = avg_safe
+                avg_safe_time_all_buffers.append(all_val)
+                avg_safe_time_not_blocked.append(not_blocked_val)
 
-                avg_total_safe_time_for_buffer_i = 0
-                for job in buffer_i:
-                    safe_time = job.dueDate - sum(job.operationTimes) - system_time
-                    avg_total_safe_time_for_buffer_i += safe_time
-                average_safe_time = (avg_total_safe_time_for_buffer_i / len(buffer_i)) if len(buffer_i) != 0 else float('inf')
-                avg_total_safe_time_for_all_buffers.append(average_safe_time)
+            selected_index = avg_safe_time_not_blocked.index(min(avg_safe_time_not_blocked))
+            selected_index_from_all_buffers = avg_safe_time_all_buffers.index(min(avg_safe_time_all_buffers))
 
-            selected_index = avg_total_safe_time_for_all_buffers.index(min(avg_total_safe_time_for_all_buffers))
-            if selected_index in buffer_off_index_list:
-                self.buffer_selected_blocked = self.buffer_selected_blocked +1
-            return selected_index
+        else:
+            raise ValueError("Invalid strategy provided. Choose between 0 and 3.")
 
-        # If an invalid strategy is provided
-        raise ValueError("Invalid strategy provided. Choose between 0 and 3.")
-
+        if selected_index_from_all_buffers in buffer_off_index_list:
+            self.buffer_selected_blocked += 1
+            
+        return selected_index
     def generate_scheduling(self, strategy: int, current_mode: int, system_time: int) -> int:
         """
         Select a job from the current buffer based on the given scheduling strategy.
@@ -400,11 +391,11 @@ class RMS:
         prefix = ''.join(random.choices(string.ascii_letters + string.digits, k=8))
 
         # Save the RCF features DataFrame
-        rcf_filename = f'/home/wael/myprojects/pettingZooTuto/SCD_features/RCF_features_{prefix}.csv'
+        rcf_filename = f'RCF_features_for_generated_data/RCF_features_{prefix}.csv'
         self.rcf_features_df.to_csv(rcf_filename, index=False)
 
         # Save the SCD features DataFrame
-        scd_filename = f'/home/wael/myprojects/pettingZooTuto/RCF_features/SCD_features_{prefix}.csv'
+        scd_filename = f'SCD_features_for_generated_data/SCD_features_{prefix}.csv'
         self.scd_features_df.to_csv(scd_filename, index=False)
     
     def __str__(self):

@@ -1,74 +1,127 @@
-# import os
-# import glob
-# import pandas as pd
-# import ast  # To convert string representation of list into actual list
-# from tqdm import tqdm  # For progress bar
+import os
+import glob
+import pandas as pd
+import ast
+from tqdm import tqdm
+param = "RCF"
 
-# # Define the folder path
-# folder_path = 'SCD_features'
+if param == "SCD": 
+    # Define the folder path
+    folder_path = 'SCD_features_for_generated_data'
 
-# # List of all features (including the new ones)
-# features = ['ft1', 'ft2', 'ft3', 'ft4']
+    # List of all features to process
+    features = ['ft1', 'ft2', 'ft3', 'ft4', 'ft5', 'ft6', 'ft7', 'ft8']
+    additional_features = ['zero_count', 'non_zero_count']
+    all_features = features + additional_features
 
-# # Initialize dictionaries to store global min and max for each feature across files
-# global_min = {feature: float('inf') for feature in features }
-# global_max = {feature: float('-inf') for feature in features}
+    # Initialize dictionaries to store global min and max
+    global_min = {feature: float('inf') for feature in all_features}
+    global_max = {feature: float('-inf') for feature in all_features}
 
-# # Get the list of all matching CSV files
-# csv_files = glob.glob(os.path.join(folder_path, 'RCF_features_*.csv'))
+    # Get list of CSV files
+    csv_files = glob.glob(os.path.join(folder_path, 'SCD_features_*.csv'))
 
-# # Iterate over all CSV files with tqdm for a progress bar
-# for file_path in tqdm(csv_files, desc="Processing Files"):
-#     # Read the CSV file into a DataFrame
-#     df = pd.read_csv(file_path)
+    # Process each file
+    for file_path in tqdm(csv_files, desc="Processing Files"):
+        df = pd.read_csv(file_path)
+        
+        # Process each row
+        for _, row in df.iterrows():
+            # Initialize file-level minima/maxima
+            file_min = {feature: float('inf') for feature in all_features}
+            file_max = {feature: float('-inf') for feature in all_features}
+            
+            # Process ft1 (single value)
+            ft1_val = row['ft1']
+            file_min['ft1'] = min(file_min['ft1'], ft1_val)
+            file_max['ft1'] = max(file_max['ft1'], ft1_val)
+            
+            # Process list features (ft2-ft8)
+            for feature in features[1:]:  # Skip ft1
+                value_list = ast.literal_eval(row[feature])
+                
+                # Handle zero/non-zero counts for ft2
+                if feature == 'ft2':
+                    zero_count = value_list.count(0)
+                    non_zero_count = len(value_list) - zero_count
+                    file_min['zero_count'] = min(file_min['zero_count'], zero_count)
+                    file_max['zero_count'] = max(file_max['zero_count'], zero_count)
+                    file_min['non_zero_count'] = min(file_min['non_zero_count'], non_zero_count)
+                    file_max['non_zero_count'] = max(file_max['non_zero_count'], non_zero_count)
+                
+                # Calculate list statistics
+                list_min = min(value_list)
+                list_max = max(value_list)
+                file_min[feature] = min(file_min[feature], list_min)
+                file_max[feature] = max(file_max[feature], list_max)
+            
+            # Update global statistics
+            for feature in all_features:
+                global_min[feature] = min(global_min[feature], file_min[feature])
+                global_max[feature] = max(global_max[feature], file_max[feature])
 
-#     # Initialize local min and max for each feature within the current file
-#     file_min = {feature: float('inf') for feature in features}
-#     file_max = {feature: float('-inf') for feature in features}
+    # Convert to final format with appropriate types
+    global_minimums_SCD = {k: (int(v) if k == 'ft1' else v) for k, v in global_min.items()}
+    global_maximums_SCD = {k: (int(v) if k == 'ft1' else v) for k, v in global_max.items()}
 
-#     # Iterate through each row in the DataFrame
-#     for _, row in df.iterrows():
-#         # Calculate zero and non-zero counts from the 'ft2' list
-#         # ft2_list = ast.literal_eval(row['ft2'])
-#         # zero_count = ft2_list.count(0)
-#         # non_zero_count = len(ft2_list) - zero_count
+    # Print results
+    print("Global Minimums:")
+    print(global_minimums_SCD)
+    print("\nGlobal Maximums:")
+    print(global_maximums_SCD)
 
-#         # # Update the file-level min and max for the new features
-#         # file_min['zero_count'] = min(file_min['zero_count'], zero_count)
-#         # file_max['zero_count'] = max(file_max['zero_count'], zero_count)
-#         # file_min['non_zero_count'] = min(file_min['non_zero_count'], non_zero_count)
-#         # file_max['non_zero_count'] = max(file_max['non_zero_count'], non_zero_count)
+if param == "RCF":
+    # Define the folder path
+    folder_path = 'RCF_features_for_generated_data'
 
-#         # Process each feature column
-#         for feature in features:
-#             # if feature == 'ft1':
-#             #     # Directly use the integer value for 'ft1'
-#             #     value = row[feature]
+    # List of features to process
+    features = ['ft1', 'ft2', 'ft3', 'ft4']
 
-#             #     # Update min and max for 'ft1'
-#             #     file_min[feature] = min(file_min[feature], value)
-#             #     file_max[feature] = max(file_max[feature], value)
+    # Initialize dictionaries to store global min and max
+    global_min = {feature: float('inf') for feature in features}
+    global_max = {feature: float('-inf') for feature in features}
 
-#             # else:
-#             # Convert the string list into an actual list
-#             value_list = ast.literal_eval(row[feature])
+    # Get list of CSV files
+    csv_files = glob.glob(os.path.join(folder_path, 'RCF_features_*.csv'))
 
-#             # Calculate min and max for the list
-#             list_min = min(value_list)
-#             list_max = max(value_list)
+    # Process each file
+    for file_path in tqdm(csv_files, desc="Processing Files"):
+        df = pd.read_csv(file_path)
+        
+        # Process each row
+        for _, row in df.iterrows():
+            # Initialize file-level minima/maxima
+            file_min = {feature: float('inf') for feature in features}
+            file_max = {feature: float('-inf') for feature in features}
+            
+            # Process all features as lists
+            for feature in features:
+                value_list = ast.literal_eval(row[feature])
+                
+                # Calculate list statistics
+                list_min = min(value_list)
+                list_max = max(value_list)
+                
+                # Update file-level min/max
+                file_min[feature] = min(file_min[feature], list_min)
+                file_max[feature] = max(file_max[feature], list_max)
 
-#             # Update the file-level min and max for the current feature
-#             file_min[feature] = min(file_min[feature], list_min)
-#             file_max[feature] = max(file_max[feature], list_max)
+            # Update global statistics
+            for feature in features:
+                global_min[feature] = min(global_min[feature], file_min[feature])
+                global_max[feature] = max(global_max[feature], file_max[feature])
 
-#     # Update the global min and max with the file-level min and max
-#     for feature in features:
-#         global_min[feature] = min(global_min[feature], file_min[feature])
-#         global_max[feature] = max(global_max[feature], file_max[feature])
+    # Convert to final format with appropriate types
+    global_minimums_RCF = {k: (int(v) if isinstance(v, float) and v.is_integer() else v) 
+                            for k, v in global_min.items()}
+    global_maximums_RCF = {k: (int(v) if isinstance(v, float) and v.is_integer() else v) 
+                            for k, v in global_max.items()}
 
-# # Display the global min and max for each feature
-# print("Global Minimums:", global_min)
-# print("Global Maximums:", global_max)
+    # Print results
+    print("Global Minimums for RCF:")
+    print(global_minimums_RCF)
+    print("\nGlobal Maximums for RCF:")
+    print(global_maximums_RCF)
 
 # import pandas as pd
 # import matplotlib.pyplot as plt
@@ -109,76 +162,76 @@
 # plt.legend()
 # plt.grid(True)
 # plt.savefig('average_total_tardiness_cost.png')
-import itertools
-import os
+# import itertools
+# import os
 
-# Define the possible values for each argument
-num_env_runners_vals = [0, 1, 2, 3, 4]
-gamma_vals = [0.98]
-learning_rate_rcf_vals = [1e-4, 1e-5, 5e-5]
-learning_rate_scd_vals = [1e-4, 6e-6, 2e-5]
-evaluation_num_env_runners_vals = [1, 2, 4]
-fcnet_hiddens_vals = [
-    [100, 100, 100],
-    [64, 128, 64],
-    [128, 256, 128]
-]
+# # Define the possible values for each argument
+# num_env_runners_vals = [0, 1, 2, 3, 4]
+# gamma_vals = [0.98]
+# learning_rate_rcf_vals = [1e-4, 1e-5, 5e-5]
+# learning_rate_scd_vals = [1e-4, 6e-6, 2e-5]
+# evaluation_num_env_runners_vals = [1, 2, 4]
+# fcnet_hiddens_vals = [
+#     [100, 100, 100],
+#     [64, 128, 64],
+#     [128, 256, 128]
+# ]
 
-# Generate all combinations of the argument values
-combinations = list(itertools.product(
-    num_env_runners_vals,
-    gamma_vals,
-    learning_rate_rcf_vals,
-    learning_rate_scd_vals,
-    evaluation_num_env_runners_vals,
-    fcnet_hiddens_vals
-))
+# # Generate all combinations of the argument values
+# combinations = list(itertools.product(
+#     num_env_runners_vals,
+#     gamma_vals,
+#     learning_rate_rcf_vals,
+#     learning_rate_scd_vals,
+#     evaluation_num_env_runners_vals,
+#     fcnet_hiddens_vals
+# ))
 
-# Create output directory for scripts
-output_dir = "slurm_scripts"
-os.makedirs(output_dir, exist_ok=True)
+# # Create output directory for scripts
+# output_dir = "slurm_scripts"
+# os.makedirs(output_dir, exist_ok=True)
 
-# Generate SLURM scripts for each combination
-for i, combo in enumerate(combinations):
-    num_env_runners, gamma, learning_rate_rcf, learning_rate_scd, evaluation_num_env_runners, fcnet_hiddens = combo
+# # Generate SLURM scripts for each combination
+# for i, combo in enumerate(combinations):
+#     num_env_runners, gamma, learning_rate_rcf, learning_rate_scd, evaluation_num_env_runners, fcnet_hiddens = combo
 
-    # Create a filename based on the argument values
-    script_filename = f"slurm_script_num_env_runners{num_env_runners}_gamma{gamma}_learning_rate_rcf{learning_rate_rcf}_learning_rate_scd{learning_rate_scd}_evaluation_num_env_runners{evaluation_num_env_runners}_{'_'.join(map(str, fcnet_hiddens))}.sh"
-    script_filepath = os.path.join(output_dir, script_filename)
+#     # Create a filename based on the argument values
+#     script_filename = f"slurm_script_num_env_runners{num_env_runners}_gamma{gamma}_learning_rate_rcf{learning_rate_rcf}_learning_rate_scd{learning_rate_scd}_evaluation_num_env_runners{evaluation_num_env_runners}_{'_'.join(map(str, fcnet_hiddens))}.sh"
+#     script_filepath = os.path.join(output_dir, script_filename)
 
-    # Define the SLURM script content
-    script_content = f"""#!/bin/bash
-#SBATCH --nodes 1
-#SBATCH --cpus-per-task=4
-#SBATCH --time=72:00:00
-#SBATCH --mem=12G
-#SBATCH --account=def-adhaj
-#SBATCH --mail-user=wael.khemakhem.1@ulaval.ca
-#SBATCH --mail-type=FAIL
-#SBATCH --output=/home/wakhe5/projects/def-adhaj/wakhe5/RMS_RL/outputs/num_env_runners_{num_env_runners}_gamma_{gamma}_lr_rcf_{learning_rate_rcf}_lr_scd_{learning_rate_scd}_eval_env_runners_{evaluation_num_env_runners}_fcnet_{'_'.join(map(str, fcnet_hiddens))}.out
+#     # Define the SLURM script content
+#     script_content = f"""#!/bin/bash
+# #SBATCH --nodes 1
+# #SBATCH --cpus-per-task=4
+# #SBATCH --time=72:00:00
+# #SBATCH --mem=12G
+# #SBATCH --account=def-adhaj
+# #SBATCH --mail-user=wael.khemakhem.1@ulaval.ca
+# #SBATCH --mail-type=FAIL
+# #SBATCH --output=/home/wakhe5/projects/def-adhaj/wakhe5/RMS_RL/outputs/num_env_runners_{num_env_runners}_gamma_{gamma}_lr_rcf_{learning_rate_rcf}_lr_scd_{learning_rate_scd}_eval_env_runners_{evaluation_num_env_runners}_fcnet_{'_'.join(map(str, fcnet_hiddens))}.out
 
-module load python/3.11
-module load gcc arrow/17.0.0
-virtualenv --no-download $SLURM_TMPDIR/last_rllib_env
+# module load python/3.11
+# module load gcc arrow/17.0.0
+# virtualenv --no-download $SLURM_TMPDIR/last_rllib_env
 
-source $SLURM_TMPDIR/last_rllib_env/bin/activate
-pip install --upgrade pip --no-index
-pip install --no-index -r requirement.txt
+# source $SLURM_TMPDIR/last_rllib_env/bin/activate
+# pip install --upgrade pip --no-index
+# pip install --no-index -r requirement.txt
 
-python /home/wakhe5/projects/def-adhaj/wakhe5/RMS_RL/PPO_training_rllib1.py \\
-    --num-env-runners {num_env_runners} \\
-    --gamma {gamma} \\
-    --learning-rate-rcf {learning_rate_rcf} \\
-    --learning-rate-scd {learning_rate_scd} \\
-    --evaluation-num-env-runners {evaluation_num_env_runners} \\
-    --fcnet-hiddens {' '.join(map(str, fcnet_hiddens))}
+# python /home/wakhe5/projects/def-adhaj/wakhe5/RMS_RL/PPO_training_rllib1.py \\
+#     --num-env-runners {num_env_runners} \\
+#     --gamma {gamma} \\
+#     --learning-rate-rcf {learning_rate_rcf} \\
+#     --learning-rate-scd {learning_rate_scd} \\
+#     --evaluation-num-env-runners {evaluation_num_env_runners} \\
+#     --fcnet-hiddens {' '.join(map(str, fcnet_hiddens))}
 
-deactivate
-# """
+# deactivate
+# # """
 
-    # Write the SLURM script to a file
-    with open(script_filepath, "w") as script_file:
-        script_file.write(script_content)
+#     # Write the SLURM script to a file
+#     with open(script_filepath, "w") as script_file:
+#         script_file.write(script_content)
 
 # print(f"Generated {len(combinations)} SLURM scripts in the '{output_dir}' directory.")
 # Path to the directory containing SLURM scripts

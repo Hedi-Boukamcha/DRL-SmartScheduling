@@ -1,5 +1,9 @@
 /checkpoints
 /breakdowns_events
 /ray_results
-/RCF_features
-/SCD_features
+/RCF_features*
+/SCD_features*
+/new_env
+/myenv
+RMSEnvironment/components/__pycache__/
+RMSEnvironment/env/__pycache__/

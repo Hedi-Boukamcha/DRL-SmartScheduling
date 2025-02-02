@@ -3,7 +3,7 @@ import pandas as pd
 import numpy as np
 from ray.tune.registry import register_env
 from ray.rllib.env import PettingZooEnv
-from RMSEnvironment.env import RMS_env_with_action_mask
+from RMSEnvironment.env import RMS_env
 from ray.tune.logger import UnifiedLogger
 from ray.rllib.models import ModelCatalog
 from ray.rllib.algorithms.ppo.ppo import PPOConfig
@@ -138,13 +138,13 @@ parser.add_argument(
 parser.add_argument(
     "--learning-rate-rcf",
     type=float,
-    default=1e-4,
+    default=1e-5,
     help="Learning rate for the RCF policy."
 )
 parser.add_argument(
     "--learning-rate-scd",
     type=float,
-    default=1e-4,
+    default=1e-6,
     help="Learning rate for the SCD policy."
 )
 parser.add_argument(
@@ -161,6 +161,14 @@ parser.add_argument(
     help="List of hidden layer sizes for the fully connected network."
 )
 
+parser.add_argument(
+    "--prefix-results",
+    nargs='+',
+    type=str,
+    default="of_training_with_rules_actions_without_breakdowns_with_paper_data",
+    help="List of hidden layer sizes for the fully connected network."
+)
+
 
 if __name__ == "__main__":
     args = parser.parse_args()
@@ -171,19 +179,21 @@ if __name__ == "__main__":
     # Define environment creators
     def train_env_creator(args):
         return PettingZooEnv(
-            RMS_env_with_action_mask.env(
-                instances_data_path='train_instances.csv',
+            RMS_env.env(
+                instances_data_path='instances/train_instances.csv',
                 setupTime=60,
-                job_list_path="AllJobSet_pd.csv"
+                job_list_path="instances/AllJobSet_pd.csv",
+                breakdown_on=False
             )
         )
 
     def eval_env_creator(args):
         return PettingZooEnv(
-            RMS_env_with_action_mask.env(
-                instances_data_path='test_instances.csv',
+            RMS_env.env(
+                instances_data_path='instances/test_instances.csv',
                 setupTime=60,
-                job_list_path="AllJobSet_pd.csv"
+                job_list_path="instances/AllJobSet_pd.csv",
+                breakdown_on=False
             )
         )
 
@@ -217,14 +227,14 @@ if __name__ == "__main__":
                 Dict(
                 {
                 "observation": Box(low=0.0, high=1.0, shape=(16,), dtype=np.float64),
-                "action_mask": Box(low=0, high=1, shape=(8,), dtype=np.int8)  # Action mask for RCF with 4 possible actions
+                "action_mask": Box(low=0, high=1, shape=(4,), dtype=np.int8)  # Action mask for RCF with 4 possible actions
                 }),
-                Discrete(8),
+                Discrete(4),
                 {
                     "model": {
                         "custom_model": "custom_model_rcf",  # Specify the custom model for RCF
                     },
-                    #"lr": args.learning_rate_rcf
+                    "lr": args.learning_rate_rcf
                 },
             ),
             "SCD": (
@@ -240,7 +250,7 @@ if __name__ == "__main__":
                     "model": {
                         "custom_model": "custom_model_scd",  # Specify the custom model for SCD
                     },
-                    #"lr": args.learning_rate_scd
+                    "lr": args.learning_rate_scd
                 },
 
             ),
@@ -253,16 +263,7 @@ if __name__ == "__main__":
             gamma=args.gamma,
             model={
                 "fcnet_hiddens": args.fcnet_hiddens,
-            },
-            lr=2.5e-3,
-            lr_schedule=[
-                [0, 2.5e-3],
-                [336000, 2.5e-4],
-                [4000000, 2.5e-5],
-                [67200000, 1e-5],
- 	       [672000000, 1e-6],
-            ],
-            
+            }
         ).api_stack(enable_rl_module_and_learner=False, enable_env_runner_and_connector_v2=False)
         .evaluation(
             evaluation_interval=None,  # We will manually trigger evaluations
@@ -278,8 +279,7 @@ if __name__ == "__main__":
         .callbacks(CustomMetricCallbacks)  # Register the custom callback
     )
 
-    # # Initialize the A2C algorithm
-    algo = config.build(logger_creator=custom_log_creator("ray_results", f'PPO_with_action_mask'))
+    algo = config.build(logger_creator=custom_log_creator("ray_results", args.prefix_results))
     
     # # reload pre-trained model
     # checkpoint_path = "/home/wael/myprojects/pettingZooTuto/checkpoints_best_with_more_exploration_SCD_lr1e-06_RCF_lr1e-05"  # Replace with the correct path to your checkpoint
@@ -293,7 +293,7 @@ if __name__ == "__main__":
     initial_entropy = 0.01
     final_entropy = 0.001
     df = pd.DataFrame(columns=["average_ep_reward_RCF", "average_ep_reward_SCD", "average_total_tardiness_cost"])
-    csv_file_path = f"results_PPO_with_action_mask.csv"
+    csv_file_path = f"results_PPO_{args.prefix_results}.csv"
 
     best_total_tardiness_cost = float("inf")  # Start with infinity (no best value yet)
 
@@ -371,7 +371,7 @@ if __name__ == "__main__":
         # Check if this is the best value so far
         if current_tardiness_cost < best_total_tardiness_cost:
             best_total_tardiness_cost = current_tardiness_cost
-            checkpoint_path = algo.save("checkpoints_with_action_mask")
+            checkpoint_path = algo.save(f"checkpoints/{args.prefix_results}")
             print(f"New best tardiness cost: {best_total_tardiness_cost:.6f}.")
 
     # Shutdown Ray

@@ -49,10 +49,12 @@ class RMSEnv(AECEnv):
                  "is_parallelizable": False,
                  }
 
-    def __init__(self, instances_data_path: str, setupTime: int,  job_list_path: str):
+    def __init__(self, instances_data_path: str, setupTime: int,  job_list_path: str, save_features: bool, breakdown_on: bool):
         super().__init__()
         self.nprc =3
         self.nrm = 3
+        self.save_features = save_features
+        self.breakdown_on = breakdown_on
         self.factor = 1.5
         self.total_tardiness_cost = 0
         self.list_of_SCD_rewards = []
@@ -77,7 +79,7 @@ class RMSEnv(AECEnv):
             'RCF': Dict(
                 {
                 "observation": Box(low=0.0, high=1.0, shape=(16,), dtype=np.float64),
-                "action_mask": Box(low=0, high=1, shape=(4,), dtype=np.int8)  # Action mask for RCF with 4 possible actions
+                "action_mask": Box(low=0, high=1, shape=(8,), dtype=np.int8)  # Action mask for RCF with 4 possible actions
                 }),
             'SCD':  Dict(
                 {
@@ -160,7 +162,12 @@ class RMSEnv(AECEnv):
         self.infos = {agent: {} for agent in self.possible_agents}
         self.agent_selection = 'RCF'  # Start with reconfiguration
         
+    def observation_space(self, agent):
+        return self.observation_spaces[agent]
 
+    def action_space(self, agent):
+        return self.action_spaces[agent]
+    
     def observe(self, agent):
         """
         Returns the observation for the given agent.
@@ -173,31 +180,37 @@ class RMSEnv(AECEnv):
         # Return both the observation and the action mask
         return {"observation": observation, "action_mask": action_mask}
     
-
     def get_action_mask(self, agent):
-        # Vérifie que self.number_of_modes et self.RMS.job_buffers.job_buffers sont bien définis
+        # Attribute checks remain the same
         if not hasattr(self, 'number_of_modes'):
-            raise AttributeError("self.number_of_modes n'est pas défini.")
+            raise AttributeError("self.number_of_modes is not defined.")
         if not hasattr(self, 'RMS') or not hasattr(self.RMS, 'job_buffers') or not hasattr(self.RMS.job_buffers, 'job_buffers'):
-            raise AttributeError("self.RMS.job_buffers.job_buffers n'est pas défini.")
+            raise AttributeError("self.RMS.job_buffers.job_buffers is not defined.")
 
-        # Initialise le masque avec des zéros (toutes les actions désactivées par défaut)
         action_mask = np.zeros(8, dtype=np.int8)
 
         if agent == 'RCF':
-            # Vérifie chaque mode jusqu'à `self.number_of_modes`
+            # First set mask based on buffer contents
             for mode in range(self.number_of_modes):
                 if len(self.RMS.job_buffers.job_buffers[mode]) > 0:
-                    action_mask[mode] = 1  # Active le mode si le buffer n'est pas vide
+                    action_mask[mode] = 1
+
+            # Apply breakdown condition to disable action 0 when criteria met
+            if self.breakdown_on:
+                if self.completed_jobs >= self.number_of_jobs / 3:
+                    # Set half_time if not already set
+                    if self.half_time == 0:
+                        self.half_time = self.system_time
+                    # Disable action 0 regardless of buffer state
+                    action_mask[0] = 0
 
         elif agent == 'SCD':
-            # SCD a toujours 8 actions valides
+            # SCD mask remains unchanged
             action_mask[:] = 1
         else:
             raise ValueError(f"Unknown agent: {agent}")
 
         return action_mask
-    
     def step(self, action):
         """
         Takes an action for the currently selected agent and applies environment dynamics.
@@ -402,8 +415,15 @@ class RMSEnv(AECEnv):
                 for job in jobs_to_move:
                     self.RMS.work_in_progress_jobs.remove(job)
                     self.RMS.finished_jobs.append(job)
-
+                if self.save_features:
+                    self.RMS.save_features()
                 assert len(self.RMS.work_in_progress_jobs) == 0
+                if self.breakdown_on:
+                    self.MAX_TIME_HORIZON = self.system_time
+                    percentage = self.calculate_breakdown_percentage()
+                    print(f"Breakdown percentage: {percentage:.2f}%")
+                    self.plot_breakdowns_events(self.executed_instances, max(end_time for _, end_time, _ in self.breakdown_events))
+
 
         self._accumulate_rewards()
 
@@ -427,10 +447,10 @@ class RMSEnv(AECEnv):
             raise ValueError("Final system time must be greater than 0.")
 
         # Calculate the total breakdown time
-        total_breakdown_time = sum(end_time - start_time for start_time, end_time, _ in self.breakdown_events)
+        total_breakdown_time = self.system_time - self.half_time
 
         # Compute the percentage
-        breakdown_percentage = (max(end_time for _, end_time, _ in self.breakdown_events) / self.system_time) * 100
+        breakdown_percentage = (total_breakdown_time / self.system_time) * 100
 
         return breakdown_percentage
 
@@ -564,17 +584,17 @@ class RMSEnv(AECEnv):
                 'tab:cyan', 'tab:olive', 'tab:pink', 'tab:brown', 'tab:gray']
 
         # Plot each breakdown event
-        for start_time, end_time, buffer_index in [(self.half_time, self.half_time*10, 0)]:
+        for start_time, end_time, buffer_index in [(self.half_time, self.system_time, 0)]:
             ax.plot([start_time, end_time], [buffer_index, buffer_index],
                     lw=6, color=colors[buffer_index % len(colors)])
 
         # Add a placeholder for buffers without events (to ensure they appear in the plot)
         for buffer_index in y_labels:
-            if not any(event[2] == buffer_index for event in [(self.half_time, self.half_time*10, 0)]):
+            if not any(event[2] == buffer_index for event in [(self.half_time, self.system_time, 0)]):
                 ax.plot([], [], lw=6, color=colors[buffer_index % len(colors)], label=f"Buffer {buffer_index} (no events)")
 
         # Highlight the max_time_breakdowns value
-        ax.axvline(x=max_time_breakdowns, color='black', linestyle='--', linewidth=2, label=f"Max Breakdown Time ({max_time_breakdowns})")
+        ax.axvline(x=self.system_time, color='black', linestyle='--', linewidth=2, label=f"Max Breakdown Time ({self.system_time})")
 
         # Adding details to the plot
         ax.set_xlim(0, self.MAX_TIME_HORIZON)
@@ -590,7 +610,7 @@ class RMSEnv(AECEnv):
         # Save the plot
         output_dir = "/home/wael/myprojects/pettingZooTuto/breakdowns_events"
         os.makedirs(output_dir, exist_ok=True)
-        fig.savefig(os.path.join(output_dir, f"break_down_events_{idx}.png"), bbox_inches="tight")
+        fig.savefig(os.path.join(output_dir, f"break_down_events_with_action_mask{idx}.png"), bbox_inches="tight")
 
         # Close the figure to free memory
         plt.close(fig)
