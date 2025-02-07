@@ -58,6 +58,7 @@ class RMSEnv(AECEnv):
         self.total_tardiness_cost = 0
         self.list_of_SCD_rewards = []
         self.list_of_RCF_rewards = []
+        self.modes_selected = []
         self.accumulated_RCF_reward = 0
         self.accumulated_SCD_reward = 0
         self.instances_data_path = instances_data_path
@@ -233,6 +234,7 @@ class RMSEnv(AECEnv):
 
             # generate the configuration based on the action (strategy)
             generated_configutration = self.RMS.generate_reconfiguration(action, self.system_time,  list(set(buffer_off_index_list)))
+            self.modes_selected.append((generated_configutration, self.system_time))
             # change the configuration of all machines to the selected configuration
             for i in range(len(self.RMS.device_layer.machines)):
                 self.RMS.device_layer.machines[i].currentMode = generated_configutration
@@ -362,7 +364,7 @@ class RMSEnv(AECEnv):
                 
             # generate the configuration based on the action (strategy)
             generated_configutration = self.RMS.generate_reconfiguration(action, self.system_time,  list(set(off_buffers)))
-
+            self.modes_selected.append((generated_configutration, self.system_time))
             # save the start configuration time in order to used it in the reward computation
             start_reconfiguration_time = self.system_time
             # push the system time forward to the maximum completion time of all jobs in progress.
@@ -600,7 +602,7 @@ class RMSEnv(AECEnv):
     def plot_breakdowns_events(self, idx, max_time_breakdowns):
         """
         Plot the breakdown events for all buffers, including those without events,
-        and highlight the max_time_breakdowns on the time horizon.
+        highlight the max_time_breakdowns on the time horizon, and mark selected modes.
 
         Parameters:
         ----------
@@ -620,7 +622,7 @@ class RMSEnv(AECEnv):
             ax.plot([start_time, end_time], [buffer_index, buffer_index],
                     lw=6, color=colors[buffer_index % len(colors)])
 
-        # Add a placeholder for buffers without events (to ensure they appear in the plot)
+        # Add a placeholder for buffers without events
         for buffer_index in y_labels:
             if not any(event[2] == buffer_index for event in [(self.half_time, self.system_time, 0)]):
                 ax.plot([], [], lw=6, color=colors[buffer_index % len(colors)], label=f"Buffer {buffer_index} (no events)")
@@ -628,25 +630,31 @@ class RMSEnv(AECEnv):
         # Highlight the max_time_breakdowns value
         ax.axvline(x=self.system_time, color='black', linestyle='--', linewidth=2, label=f"Max Breakdown Time ({self.system_time})")
 
+        # Plot selected modes as simple points if available
+        if hasattr(self, 'modes_selected') and self.modes_selected:
+            times = [time for (mode, time) in self.modes_selected]
+            modes = [mode for (mode, time) in self.modes_selected]
+            ax.scatter(times, modes, color='black', marker='o', s=50, zorder=3, label='Selected Modes')
+
         # Adding details to the plot
         ax.set_xlim(0, self.MAX_TIME_HORIZON)
-        ax.set_ylim(-0.5, self.number_of_modes - 0.5)  # Ensure all buffer indices are visible
+        ax.set_ylim(-0.5, self.number_of_modes - 0.5)
         ax.set_xlabel("Time Horizon")
         ax.set_ylabel("Buffer Index")
-        ax.set_title("Timeline of Buffer Breakdowns")
+        ax.set_title("Timeline of Buffer Breakdowns and Selected Modes")
         ax.set_yticks(y_labels)
-        ax.set_yticklabels([f"Buffer {i}" for i in y_labels])  # Label each buffer
+        ax.set_yticklabels([f"Buffer {i}" for i in y_labels])
         ax.grid(axis='x', linestyle='--', alpha=0.7)
-        ax.legend(loc='upper right')  # Add a legend for clarity
+        ax.legend(loc='upper right')
 
         # Save the plot
-        output_dir = "/home/wael/myprojects/pettingZooTuto/breakdowns_events"
+        output_dir = "breakdowns_events_exp_66"
         os.makedirs(output_dir, exist_ok=True)
         fig.savefig(os.path.join(output_dir, f"break_down_events_{idx}.png"), bbox_inches="tight")
 
-        # Close the figure to free memory
+        # Close the figure
         plt.close(fig)
-
+    
     def generate_breakdowns_from_arrivals(
         self,
         arrival_times: list,

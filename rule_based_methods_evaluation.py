@@ -36,7 +36,7 @@ results = []
 # Iterate over all combinations of RCF and SCD rules
 for rcf_rule, scd_rule in tqdm(rule_combinations, desc="Evaluating rule combinations"):
     # Initialize environment
-    env = RMS_env.env(instances_data_path='All_test_Inst_pd_generated.csv', setupTime=60, job_list_path="/home/wael/myprojects/pettingZooTuto/all_test_instances_generated.csv")
+    env = RMS_env.env(instances_data_path='instances/test_instances.csv', setupTime=60, job_list_path="instances/AllJobSet_pd.csv", breakdown_on=True)
     
     total_tardiness_cost = []
     # Run evaluation for 24 episodes
@@ -48,19 +48,14 @@ for rcf_rule, scd_rule in tqdm(rule_combinations, desc="Evaluating rule combinat
                 action = None
             else:
                 mask = observation["action_mask"]  # Get the action mask
-                feasible_actions = np.where(mask == 1)[0]  # Find feasible actions
+                # feasible_actions = np.where(mask == 1)[0]  # Find feasible actions
                 
                 # Choose action based on rule
                 if agent == "RCF":
-                    if rcf_rule in feasible_actions:
-                        action = rcf_rule  # Use the rule if it is allowed
-                    else:
-                        action = np.random.choice(feasible_actions)  # Random feasible action
+                    # if rcf_rule in feasible_actions:
+                    action = rcf_rule  # Use the rule if it is allowed
                 elif agent == "SCD":
-                    if scd_rule in feasible_actions:
-                        action = scd_rule  # Use the rule if it is allowed
-                    else:
-                        action = np.random.choice(feasible_actions)  # Random feasible action
+                    action = scd_rule  # Use the rule if it is allowed
 
             env.step(action)
         env.close()
@@ -77,7 +72,7 @@ for rcf_rule, scd_rule in tqdm(rule_combinations, desc="Evaluating rule combinat
     })
 
 # Write the results to a CSV file for reporting
-output_csv_path = "rule_combinations_evaluation_results_generated_test_data_with_blocked_buffers.csv"
+output_csv_path = "comparison/rule_combinations_evaluation_results_paper_test_data_with_blocked_zero_buffer_half_time.csv"
 with open(output_csv_path, mode='w', newline='') as csv_file:
     fieldnames = ["RCF_rule", "SCD_rule", "Average_Tardiness_Cost"]
     writer = csv.DictWriter(csv_file, fieldnames=fieldnames)

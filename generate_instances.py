@@ -6,6 +6,10 @@ import pandas as pd
 NUM_JOBS = [50, 80, 100, 120, 150]
 NUM_MACHINES = [3, 4, 6, 8]
 NUM_MODES = [3, 4, 6, 8]
+
+# NUM_JOBS = [80]
+# NUM_MACHINES = [6]
+# NUM_MODES = [8]
 # NUM_JOBS = [100]
 # NUM_MACHINES = [6]
 # NUM_MODES = [4]
@@ -26,7 +30,7 @@ def generate_instances(save_to_files=True):
     for n in NUM_JOBS:
         for m in NUM_MACHINES:
             for x in NUM_MODES:
-                for _ in range(3):  # Generate 10 instances for each combination
+                for _ in range(120):  # Generate 10 instances for each combination
                     # Initial jobs arriving at time zero
                     n_init = max(int(n * P_INIT), 3)
                     interval_time_between_two_succ_jobs = np.random.poisson(AVG_ARRIVAL_RATE, n - n_init)

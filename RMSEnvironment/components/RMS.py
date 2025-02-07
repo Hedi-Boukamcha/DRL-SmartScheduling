@@ -86,7 +86,7 @@ class RMS:
             # If the current buffer is empty, set obs_list to zeros
             if ft1 == 0:
                 obs_list.extend([0] * 31)  # Assuming there are 29 features, including ft1 and others
-                return np.array(obs_list)
+                return np.array(obs_list, dtype=np.float64)
 
             for job in current_buffer:
                 ft2.append([job.unitTardinessPenalty if system_time > job.dueDate else 0 for job in current_buffer])

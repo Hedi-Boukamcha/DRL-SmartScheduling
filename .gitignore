@@ -1,5 +1,5 @@
 /checkpoints
-/breakdowns_events
+/breakdowns_events*
 /ray_results
 /RCF_features*
 /SCD_features*

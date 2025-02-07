@@ -181,7 +181,7 @@ class RMSEnv(AECEnv):
         return {"observation": observation, "action_mask": action_mask}
     
     def get_action_mask(self, agent):
-        # Attribute checks remain the same
+        # Attribute checks remain unchanged
         if not hasattr(self, 'number_of_modes'):
             raise AttributeError("self.number_of_modes is not defined.")
         if not hasattr(self, 'RMS') or not hasattr(self.RMS, 'job_buffers') or not hasattr(self.RMS.job_buffers, 'job_buffers'):
@@ -190,22 +190,23 @@ class RMSEnv(AECEnv):
         action_mask = np.zeros(8, dtype=np.int8)
 
         if agent == 'RCF':
-            # First set mask based on buffer contents
+            # Set initial mask based on buffer contents
             for mode in range(self.number_of_modes):
                 if len(self.RMS.job_buffers.job_buffers[mode]) > 0:
                     action_mask[mode] = 1
 
-            # Apply breakdown condition to disable action 0 when criteria met
+            # Apply breakdown condition
             if self.breakdown_on:
                 if self.completed_jobs >= self.number_of_jobs / 3:
-                    # Set half_time if not already set
                     if self.half_time == 0:
                         self.half_time = self.system_time
-                    # Disable action 0 regardless of buffer state
-                    action_mask[0] = 0
+                    action_mask[0] = 0  # Disable action 0
+
+            # Fallback: Ensure at least one action is available
+            if np.all(action_mask == 0):
+                action_mask[0] = 1  # Force enable action 0 if all are disabled
 
         elif agent == 'SCD':
-            # SCD mask remains unchanged
             action_mask[:] = 1
         else:
             raise ValueError(f"Unknown agent: {agent}")
@@ -275,7 +276,6 @@ class RMSEnv(AECEnv):
             # change the available time of all machines to the completion time of the selected job
             for i in range(len(self.RMS.device_layer.machines)):
                 self.RMS.device_layer.machines[i].available_time = completion_times[i]
-                      
             # Affect the completion time of this job to its attribute completion_times
             self.RMS.job_buffers.job_buffers[self.current_mode][generated_scheduling_id].completion_times = completion_times
 
@@ -608,7 +608,7 @@ class RMSEnv(AECEnv):
         ax.legend(loc='upper right')  # Add a legend for clarity
 
         # Save the plot
-        output_dir = "/home/wael/myprojects/pettingZooTuto/breakdowns_events"
+        output_dir = "breakdowns_events_88"
         os.makedirs(output_dir, exist_ok=True)
         fig.savefig(os.path.join(output_dir, f"break_down_events_with_action_mask{idx}.png"), bbox_inches="tight")
 

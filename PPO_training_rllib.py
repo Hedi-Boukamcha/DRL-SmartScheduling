@@ -165,7 +165,7 @@ parser.add_argument(
     "--prefix-results",
     nargs='+',
     type=str,
-    default="of_training_with_rules_actions_without_breakdowns_with_paper_data",
+    default="of_training_with_rules_actions_with_breakdowns_with_generated_data",
     help="List of hidden layer sizes for the fully connected network."
 )
 
@@ -180,20 +180,20 @@ if __name__ == "__main__":
     def train_env_creator(args):
         return PettingZooEnv(
             RMS_env.env(
-                instances_data_path='instances/train_instances.csv',
+                instances_data_path='instances/generated_train_instances.csv',
                 setupTime=60,
-                job_list_path="instances/AllJobSet_pd.csv",
-                breakdown_on=False
+                job_list_path="instances/all_test_instances_generated.csv",
+                breakdown_on=True
             )
         )
 
     def eval_env_creator(args):
         return PettingZooEnv(
             RMS_env.env(
-                instances_data_path='instances/test_instances.csv',
+                instances_data_path='instances/generated_test_instances.csv',
                 setupTime=60,
-                job_list_path="instances/AllJobSet_pd.csv",
-                breakdown_on=False
+                job_list_path="instances/all_test_instances_generated.csv",
+                breakdown_on=True
             )
         )
 
@@ -313,7 +313,7 @@ if __name__ == "__main__":
 
         # Track completed episodes
         completed_episodes = 0
-        while completed_episodes < 56:
+        while completed_episodes < 160:
             result = algo.train()
             completed_episodes += result["env_runners"]["episodes_this_iter"]
 
@@ -330,7 +330,7 @@ if __name__ == "__main__":
         env.reset()
         env = env.env
 
-        for _ in tqdm(range(24)):
+        for _ in tqdm(range(80)):
             RCF_episode_reward = 0
             env.reset(seed=42)
             for agent in env.agent_iter():
