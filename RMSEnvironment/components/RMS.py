@@ -18,14 +18,16 @@ class RMS:
         self.work_in_progress_jobs = work_in_progress_jobs
         self.finished_jobs = finished_jobs
 
-        self.global_minimums_RCF = {'ft1': 0, 'ft2': 0, 'ft3': 0, 'ft4': -7142.0}
-        self.global_maximums_RCF = {'ft1': 41, 'ft2': 83.720458984375, 'ft3': 4.82421875, 'ft4': 2424.0}
+        self.global_minimums_RCF = {'ft1': 0, 'ft2': 0, 'ft3': 0, 'ft4': -4652.4904144356115, 'time_to_break': 1}
+        self.global_maximums_RCF = {'ft1': 53, 'ft2': 24.859244458579013, 'ft3': 4.999281469823316, 'ft4': 20234.954149259247, 'time_to_break': 999999}
         # DataFrames to store the features for RCF and SCD
         self.rcf_features_df = pd.DataFrame(columns=['ft1', 'ft2', 'ft3', 'ft4'])
         self.scd_features_df = pd.DataFrame(columns=['ft1', 'ft2', 'ft3', 'ft4', 'ft5', 'ft6', 'ft7', 'ft8'])
 
-        self.global_minimums_SCD = {'ft1': 1, 'ft2': 0, 'ft3': 0.0006718635559082, 'ft4': -8813.0, 'ft5': 314.0, 'ft6': 0.0, 'ft7': 19.0, 'ft8': -1139.8846153846155, 'zero_count': 0, 'non_zero_count': 0}
-        self.global_maximums_SCD = {'ft1': 42, 'ft2': 4.98828125, 'ft3': 4.98828125, 'ft4': 2746.0, 'ft5': 5956.0, 'ft6': 3394.0, 'ft7': 303.0, 'ft8': 1.0, 'zero_count': 975, 'non_zero_count': 1394}
+        self.global_minimums_SCD = {'ft1': 1, 'ft2': 0, 'ft3': 0.0002488086576107, 'ft4': -6613.652183726144, 'ft5': 240.94033293949056,
+                                      'ft6': 0.0, 'ft7': 6.0, 'ft8': -2857.285714285714, 'zero_count': 0, 'non_zero_count': 0}
+        self.global_maximums_SCD = {'ft1': 42, 'ft2': 4.999955861987497, 'ft3': 4.999955861987497, 'ft4': 18518.856078004363, 'ft5': 21559.53620069777, 
+                                        'ft6': 2771.0, 'ft7': 342.0, 'ft8': 1.0, 'zero_count': 1638, 'non_zero_count': 234}
     # Function to apply Min-Max Scaling
     def min_max_scale_RCF(self, value, feature):
         min_val = self.global_minimums_RCF[feature]
@@ -42,7 +44,7 @@ class RMS:
             return 0  # Handle division by zero edge case
         return (value - min_val) / (max_val - min_val)
 
-    def get_observation(self, agent: str, system_time: int, current_mode: int):
+    def get_observation(self, agent: str, system_time: int, current_mode: int, time_to_breakdown_list: list[int]):
         obs_list = []
         if agent == 'RCF':
             ft1, ft2, ft3, ft4 = [], [], [], []
@@ -54,7 +56,7 @@ class RMS:
                 ft4.append((sum(job.dueDate - sum(job.operationTimes) - system_time for job in buffer) / len(buffer)) if len(buffer) != 0 else 0)
 
             # Store the raw features in the DataFrame
-            new_rcf_row = pd.DataFrame({'ft1': [ft1], 'ft2': [ft2], 'ft3': [ft3], 'ft4': [ft4]})
+            new_rcf_row = pd.DataFrame({'ft1': [ft1], 'ft2': [ft2], 'ft3': [ft3], 'ft4': [ft4], 'time_to_break': [time_to_breakdown_list]})
             self.rcf_features_df = pd.concat([self.rcf_features_df, new_rcf_row], ignore_index=True)
 
             # Iterate through each feature and calculate statistics
@@ -76,7 +78,21 @@ class RMS:
                 average = statistics.mean(feature)
                 stdev = statistics.stdev(feature)
                 obs_list.extend([maximum, minimum, average, stdev])
-            
+
+            # --- (3) Ajout du time_to_breakdown_list ---
+            # a) Min-Max scale sur chaque temps avant la panne
+            scaled_ttb = [self.min_max_scale_RCF(ttb, "time_to_break") for ttb in time_to_breakdown_list]
+
+            # b) Agrégation statistique (max, min, mean, stdev)
+            max_ttb = max(scaled_ttb)
+            min_ttb = min(scaled_ttb)
+            mean_ttb = statistics.mean(scaled_ttb)
+            stdev_ttb = statistics.stdev(scaled_ttb) if len(scaled_ttb) > 1 else 0
+
+            # c) On ajoute ces 4 stats à obs_list
+            obs_list.extend([max_ttb, min_ttb, mean_ttb, stdev_ttb])
+
+                
             # obs_list.extend([0] * 15)
             
         if agent == 'SCD':
@@ -391,11 +407,11 @@ class RMS:
         prefix = ''.join(random.choices(string.ascii_letters + string.digits, k=8))
 
         # Save the RCF features DataFrame
-        rcf_filename = f'RCF_features_for_generated_data/RCF_features_{prefix}.csv'
+        rcf_filename = f'RCF_features_for_generated_data_add_time_to_break_feature/RCF_features_{prefix}.csv'
         self.rcf_features_df.to_csv(rcf_filename, index=False)
 
         # Save the SCD features DataFrame
-        scd_filename = f'SCD_features_for_generated_data/SCD_features_{prefix}.csv'
+        scd_filename = f'SCD_features_for_generated_data_add_time_to_break_feature/SCD_features_{prefix}.csv'
         self.scd_features_df.to_csv(scd_filename, index=False)
     
     def __str__(self):

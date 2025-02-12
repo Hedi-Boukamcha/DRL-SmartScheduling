@@ -22,7 +22,7 @@ torch, nn = try_import_torch()
 import os
 
 # Ensure the 'dist' directory exists
-output_dir = "evaulation_plots"
+output_dir = "actions_distributions"
 os.makedirs(output_dir, exist_ok=True)
 
 
@@ -114,21 +114,21 @@ def agent_to_policy_map(agent_id):
 # Register the environment
 def eval_env_creator(args):
     return PettingZooEnv(
-        RMS_env_with_action_mask.env(
-            instances_data_path='instances/test_instances.csv',
+        RMS_env.env(
+            instances_data_path='instances/All_test_Inst_pd_generated.csv',
             setupTime=60,
-            job_list_path="instances/AllJobSet_pd.csv",
+            job_list_path="instances/all_test_instances_generated.csv",
             breakdown_on=True,
-            save_features=False
+            # save_features=False
         )
     )
 
 def eval_env_creator_for_rules(args):
     return PettingZooEnv(
         RMS_env.env(
-            instances_data_path='instances/test_instances.csv',
+            instances_data_path='instances/All_test_Inst_pd_generated.csv',
             setupTime=60,
-            job_list_path="instances/AllJobSet_pd.csv",
+            job_list_path="instances/all_test_instances_generated.csv",
             breakdown_on=True,
             # save_features=False
         )
@@ -150,10 +150,10 @@ config = (
             None,
             Dict(
             {
-            "observation": Box(low=0.0, high=1.0, shape=(16,), dtype=np.float64),
-            "action_mask": Box(low=0, high=1, shape=(8,), dtype=np.int8)  # Action mask for RCF with 4 possible actions
+            "observation": Box(low=0.0, high=1.0, shape=(20,), dtype=np.float64),
+            "action_mask": Box(low=0, high=1, shape=(4,), dtype=np.int8)  # Action mask for RCF with 4 possible actions
             }),
-            Discrete(8),
+            Discrete(4),
             {
                 "model": {
                     "custom_model": "custom_model_rcf",  # Specify the custom model for RCF
@@ -184,14 +184,14 @@ config = (
     .training(
             gamma=0.98,
             model={
-                "fcnet_hiddens": [128, 256, 128],
+                "fcnet_hiddens": [100, 100, 100],
             },
             
         )
     .api_stack(enable_rl_module_and_learner=False, enable_env_runner_and_connector_v2=False)
 )
 # Load the trained model from the checkpoint
-checkpoint_path = "checkpoints/of_training_with_action_mask_with_breakdowns_with_generated_data"  # Replace with the correct path to your checkpoint
+checkpoint_path = "checkpoints/of_training_with_rules_actions_with_breakdowns_new_with_generated_instances_with_new_reward_no_normalization"  # Replace with the correct path to your checkpoint
 ppo_algo = config.build()
 ppo_algo.restore(checkpoint_path)
 
@@ -210,7 +210,7 @@ scd_action_counts = {i: 0 for i in range(8)}  # SCD has 8 possible actions (0, 1
 
 rl_total_tardiness_cost = []
 
-for _ in tqdm(range(24)):
+for _ in tqdm(range(240)):
     RCF_episode_reward = 0
     env_rl.reset(seed=42)
     for agent in env_rl.agent_iter():
@@ -232,6 +232,11 @@ for _ in tqdm(range(24)):
                 obs_wrapped,
                 explore=False  # Disable exploration during inference
             )
+            # Update action counts for each policy
+            if policy_id == "RCF":
+                rcf_action_counts[action] += 1
+            elif policy_id == "SCD":
+                scd_action_counts[action] += 1
 
 
         env_rl.step(action)
@@ -242,10 +247,10 @@ for _ in tqdm(range(24)):
 env_rule_based.reset()
 env_rule_based =env_rule_based.env
 
-rcf_rule, scd_rule = 2, 1
+rcf_rule, scd_rule = 1, 1
 rule_based_total_tardiness_cost = []
 # Run evaluation for 24 episodes
-for _ in tqdm(range(24)):
+for _ in tqdm(range(240)):
     env_rule_based.reset(seed=42)
     for agent in env_rule_based.agent_iter():
         observation, reward, termination, truncation, info = env_rule_based.last()
@@ -273,7 +278,7 @@ df.reset_index(inplace=True)
 df.rename(columns={'index': 'instance_idx'}, inplace=True)
 
 # Save the DataFrame to a CSV file
-df.to_csv('results/comparison_88.csv', index=False)
+df.to_csv('results/comparison_for_new_architecture.csv', index=False)
 
 # Calculate and print the mean tardiness cost
 print("Mean Total Tardiness Cost for rule based:", sum(rule_based_total_tardiness_cost) / len(rule_based_total_tardiness_cost))
@@ -281,66 +286,66 @@ print("Mean Total Tardiness Cost for rule based:", sum(rule_based_total_tardines
 # Calculate and print the mean tardiness cost
 print("Mean Total Tardiness Cost for rl agent:", sum(rl_total_tardiness_cost) / len(rl_total_tardiness_cost))
 
-# # Calculate action percentages for RCF
-# rcf_total_actions = sum(rcf_action_counts.values())
-# rcf_action_percentages = {action: (count / rcf_total_actions) * 100 for action, count in rcf_action_counts.items()}
+# Calculate action percentages for RCF
+rcf_total_actions = sum(rcf_action_counts.values())
+rcf_action_percentages = {action: (count / rcf_total_actions) * 100 for action, count in rcf_action_counts.items()}
 
-# # Calculate action percentages for SCD
-# scd_total_actions = sum(scd_action_counts.values())
-# scd_action_percentages = {action: (count / scd_total_actions) * 100 for action, count in scd_action_counts.items()}
+# Calculate action percentages for SCD
+scd_total_actions = sum(scd_action_counts.values())
+scd_action_percentages = {action: (count / scd_total_actions) * 100 for action, count in scd_action_counts.items()}
 
-# # Define legends for actions
-# rcf_action_legend = {
-#     "A1": "Select the production mode with the largest total unit tardiness cost",
-#     "A2": "Select the production mode with the largest average unit tardiness cost",
-#     "A3": "Select the production mode with the largest number of jobs in buffer",
-#     "A4": "Select the production mode with the minimum average safe time"
-# }
+# Define legends for actions
+rcf_action_legend = {
+    "A1": "Select the production mode with the largest total unit tardiness cost",
+    "A2": "Select the production mode with the largest average unit tardiness cost",
+    "A3": "Select the production mode with the largest number of jobs in buffer",
+    "A4": "Select the production mode with the minimum average safe time"
+}
 
-# scd_action_legend = {
-#     "A1": "Select the job with the maximum unit tardiness cost",
-#     "A2": "Select the job with the maximum tardiness cost factor",
-#     "A3": "Select the job with the minimum safe time",
-#     "A4": "Select the job with the earliest due date",
-#     "A5": "Select the job using First-In-First-Out (FIFO) strategy",
-#     "A6": "Select the job with the shortest processing time (SPT)",
-#     "A7": "Select the job with the longest processing time (LPT)",
-#     "A8": "Select the job with the highest estimated utilization rate (u'j)"
-# }
+scd_action_legend = {
+    "A1": "Select the job with the maximum unit tardiness cost",
+    "A2": "Select the job with the maximum tardiness cost factor",
+    "A3": "Select the job with the minimum safe time",
+    "A4": "Select the job with the earliest due date",
+    "A5": "Select the job using First-In-First-Out (FIFO) strategy",
+    "A6": "Select the job with the shortest processing time (SPT)",
+    "A7": "Select the job with the longest processing time (LPT)",
+    "A8": "Select the job with the highest estimated utilization rate (u'j)"
+}
 
-# # Plot pie chart for RCF actions and save to 'dist' directory
-# plt.figure(figsize=(10, 5))
-# plt.pie(
-#     rcf_action_percentages.values(),
-#     labels=[f"A{a+1}" for a in rcf_action_percentages.keys()],
-#     autopct='%1.1f%%',
-#     startangle=140
-# )
-# plt.title("RCF Action Distribution")
-# plt.legend(
-#     labels=[f"A{a+1}: {rcf_action_legend[f'A{a+1}']}" for a in rcf_action_percentages.keys()],
-#     loc="best",
-#     bbox_to_anchor=(1.05, 1)
-# )
-# plt.savefig(os.path.join(output_dir, "RCF_Action_Distribution_of_training_with_rules_actions_without_breakdowns_with_paper_data.png"), bbox_inches="tight")  # Save the RCF action distribution plot
-# plt.close()  # Close the figure to free memory
+# Plot pie chart for RCF actions and save to 'dist' directory
+plt.figure(figsize=(10, 5))
+plt.pie(
+    rcf_action_percentages.values(),
+    labels=[f"A{a+1}" for a in rcf_action_percentages.keys()],
+    autopct='%1.1f%%',
+    startangle=140
+)
+plt.title("RCF Action Distribution")
+plt.legend(
+    labels=[f"A{a+1}: {rcf_action_legend[f'A{a+1}']}" for a in rcf_action_percentages.keys()],
+    loc="best",
+    bbox_to_anchor=(1.05, 1)
+)
+plt.savefig(os.path.join(output_dir, "RCF_Action_Distribution.png"), bbox_inches="tight")  # Save the RCF action distribution plot
+plt.close()  # Close the figure to free memory
 
-# # Plot pie chart for SCD actions and save to 'dist' directory
-# plt.figure(figsize=(10, 5))
-# plt.pie(
-#     scd_action_percentages.values(),
-#     labels=[f"A{a+1}" for a in scd_action_percentages.keys()],
-#     autopct='%1.1f%%',
-#     startangle=140
-# )
-# plt.title("SCD Action Distribution")
-# plt.legend(
-#     labels=[f"A{a+1}: {scd_action_legend[f'A{a+1}']}" for a in scd_action_percentages.keys()],
-#     loc="best",
-#     bbox_to_anchor=(1.05, 1)
-# )
-# plt.savefig(os.path.join(output_dir, "SCD_Action_Distribution_of_training_with_rules_actions_without_breakdowns_with_paper_data.png"), bbox_inches="tight")  # Save the SCD action distribution plot
-# plt.close()  # Close the figure to free memory
+# Plot pie chart for SCD actions and save to 'dist' directory
+plt.figure(figsize=(10, 5))
+plt.pie(
+    scd_action_percentages.values(),
+    labels=[f"A{a+1}" for a in scd_action_percentages.keys()],
+    autopct='%1.1f%%',
+    startangle=140
+)
+plt.title("SCD Action Distribution")
+plt.legend(
+    labels=[f"A{a+1}: {scd_action_legend[f'A{a+1}']}" for a in scd_action_percentages.keys()],
+    loc="best",
+    bbox_to_anchor=(1.05, 1)
+)
+plt.savefig(os.path.join(output_dir, "SCD_Action_Distribution.png"), bbox_inches="tight")  # Save the SCD action distribution plot
+plt.close()  # Close the figure to free memory
 
 # Shut down Ray
 ray.shutdown()

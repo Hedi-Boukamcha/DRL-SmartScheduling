@@ -36,7 +36,11 @@ results = []
 # Iterate over all combinations of RCF and SCD rules
 for rcf_rule, scd_rule in tqdm(rule_combinations, desc="Evaluating rule combinations"):
     # Initialize environment
-    env = RMS_env.env(instances_data_path='instances/test_instances.csv', setupTime=60, job_list_path="instances/AllJobSet_pd.csv", breakdown_on=True)
+    env = RMS_env.env(                
+                        instances_data_path='instances/All_test_Inst_pd_generated.csv',
+                        setupTime=60,
+                        job_list_path="instances/all_test_instances_generated.csv",
+                        breakdown_on=True)
     
     total_tardiness_cost = []
     # Run evaluation for 24 episodes
@@ -72,7 +76,7 @@ for rcf_rule, scd_rule in tqdm(rule_combinations, desc="Evaluating rule combinat
     })
 
 # Write the results to a CSV file for reporting
-output_csv_path = "comparison/rule_combinations_evaluation_results_paper_test_data_with_blocked_zero_buffer_half_time.csv"
+output_csv_path = "comparison/rule_combinations_evaluation_results_paper_generated_instances_data_with_blocked_buffers.csv"
 with open(output_csv_path, mode='w', newline='') as csv_file:
     fieldnames = ["RCF_rule", "SCD_rule", "Average_Tardiness_Cost"]
     writer = csv.DictWriter(csv_file, fieldnames=fieldnames)

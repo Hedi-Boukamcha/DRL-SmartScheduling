@@ -5,77 +5,77 @@ import ast
 from tqdm import tqdm
 param = "RCF"
 
-if param == "SCD": 
-    # Define the folder path
-    folder_path = 'SCD_features_for_generated_data'
 
-    # List of all features to process
-    features = ['ft1', 'ft2', 'ft3', 'ft4', 'ft5', 'ft6', 'ft7', 'ft8']
-    additional_features = ['zero_count', 'non_zero_count']
-    all_features = features + additional_features
+# Define the folder path
+folder_path = 'SCD_features_for_generated_data_add_time_to_break_feature'
 
-    # Initialize dictionaries to store global min and max
-    global_min = {feature: float('inf') for feature in all_features}
-    global_max = {feature: float('-inf') for feature in all_features}
+# List of all features to process
+features = ['ft1', 'ft2', 'ft3', 'ft4', 'ft5', 'ft6', 'ft7', 'ft8']
+additional_features = ['zero_count', 'non_zero_count']
+all_features = features + additional_features
 
-    # Get list of CSV files
-    csv_files = glob.glob(os.path.join(folder_path, 'SCD_features_*.csv'))
+# Initialize dictionaries to store global min and max
+global_min = {feature: float('inf') for feature in all_features}
+global_max = {feature: float('-inf') for feature in all_features}
 
-    # Process each file
-    for file_path in tqdm(csv_files, desc="Processing Files"):
-        df = pd.read_csv(file_path)
+# Get list of CSV files
+csv_files = glob.glob(os.path.join(folder_path, 'SCD_features_*.csv'))
+
+# Process each file
+for file_path in tqdm(csv_files, desc="Processing Files"):
+    df = pd.read_csv(file_path)
+    
+    # Process each row
+    for _, row in df.iterrows():
+        # Initialize file-level minima/maxima
+        file_min = {feature: float('inf') for feature in all_features}
+        file_max = {feature: float('-inf') for feature in all_features}
         
-        # Process each row
-        for _, row in df.iterrows():
-            # Initialize file-level minima/maxima
-            file_min = {feature: float('inf') for feature in all_features}
-            file_max = {feature: float('-inf') for feature in all_features}
+        # Process ft1 (single value)
+        ft1_val = row['ft1']
+        file_min['ft1'] = min(file_min['ft1'], ft1_val)
+        file_max['ft1'] = max(file_max['ft1'], ft1_val)
+        
+        # Process list features (ft2-ft8)
+        for feature in features[1:]:  # Skip ft1
+            value_list = ast.literal_eval(row[feature])
             
-            # Process ft1 (single value)
-            ft1_val = row['ft1']
-            file_min['ft1'] = min(file_min['ft1'], ft1_val)
-            file_max['ft1'] = max(file_max['ft1'], ft1_val)
+            # Handle zero/non-zero counts for ft2
+            if feature == 'ft2':
+                zero_count = value_list.count(0)
+                non_zero_count = len(value_list) - zero_count
+                file_min['zero_count'] = min(file_min['zero_count'], zero_count)
+                file_max['zero_count'] = max(file_max['zero_count'], zero_count)
+                file_min['non_zero_count'] = min(file_min['non_zero_count'], non_zero_count)
+                file_max['non_zero_count'] = max(file_max['non_zero_count'], non_zero_count)
             
-            # Process list features (ft2-ft8)
-            for feature in features[1:]:  # Skip ft1
-                value_list = ast.literal_eval(row[feature])
-                
-                # Handle zero/non-zero counts for ft2
-                if feature == 'ft2':
-                    zero_count = value_list.count(0)
-                    non_zero_count = len(value_list) - zero_count
-                    file_min['zero_count'] = min(file_min['zero_count'], zero_count)
-                    file_max['zero_count'] = max(file_max['zero_count'], zero_count)
-                    file_min['non_zero_count'] = min(file_min['non_zero_count'], non_zero_count)
-                    file_max['non_zero_count'] = max(file_max['non_zero_count'], non_zero_count)
-                
-                # Calculate list statistics
-                list_min = min(value_list)
-                list_max = max(value_list)
-                file_min[feature] = min(file_min[feature], list_min)
-                file_max[feature] = max(file_max[feature], list_max)
-            
-            # Update global statistics
-            for feature in all_features:
-                global_min[feature] = min(global_min[feature], file_min[feature])
-                global_max[feature] = max(global_max[feature], file_max[feature])
+            # Calculate list statistics
+            list_min = min(value_list)
+            list_max = max(value_list)
+            file_min[feature] = min(file_min[feature], list_min)
+            file_max[feature] = max(file_max[feature], list_max)
+        
+        # Update global statistics
+        for feature in all_features:
+            global_min[feature] = min(global_min[feature], file_min[feature])
+            global_max[feature] = max(global_max[feature], file_max[feature])
 
-    # Convert to final format with appropriate types
-    global_minimums_SCD = {k: (int(v) if k == 'ft1' else v) for k, v in global_min.items()}
-    global_maximums_SCD = {k: (int(v) if k == 'ft1' else v) for k, v in global_max.items()}
+# Convert to final format with appropriate types
+global_minimums_SCD = {k: (int(v) if k == 'ft1' else v) for k, v in global_min.items()}
+global_maximums_SCD = {k: (int(v) if k == 'ft1' else v) for k, v in global_max.items()}
 
-    # Print results
-    print("Global Minimums:")
-    print(global_minimums_SCD)
-    print("\nGlobal Maximums:")
-    print(global_maximums_SCD)
+# Print results
+print("Global Minimums:")
+print(global_minimums_SCD)
+print("\nGlobal Maximums:")
+print(global_maximums_SCD)
 
 if param == "RCF":
     # Define the folder path
-    folder_path = 'RCF_features_for_generated_data'
+    folder_path = 'RCF_features_for_generated_data_add_time_to_break_feature'
 
     # List of features to process
-    features = ['ft1', 'ft2', 'ft3', 'ft4']
+    features = ['ft1', 'ft2', 'ft3', 'ft4', 'time_to_break']
 
     # Initialize dictionaries to store global min and max
     global_min = {feature: float('inf') for feature in features}

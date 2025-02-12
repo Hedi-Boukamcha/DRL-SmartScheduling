@@ -1,7 +1,7 @@
 import pandas as pd
 
 # Charger le fichier CSV
-file_path = "results/detailed_comparison_report_for_experience_2.csv"
+file_path = "results/detailed_comparison_report_for_experience_6.csv"
 df = pd.read_csv(file_path)
 
 # Identifier les instances où Rule-Based est meilleur ou égal
@@ -12,24 +12,25 @@ df_rl_better = df[df["rl algo tardiness cost"] < df["rule based tardiness cost"]
 
 # Exclure les instances où elles apparaissent dans la liste où Rule-Based est meilleur
 key_columns = ["n", "m", "X"]
-df_rl_better = df_rl_better[~df_rl_better.set_index(key_columns).index.isin(df_worse_or_equal.set_index(key_columns).index)]
+# df_rl_better = df_rl_better[~df_rl_better.set_index(key_columns).index.isin(df_worse_or_equal.set_index(key_columns).index)]
 
 # Calculer la différence de performance pour chaque instance
 df_rl_better["Performance Difference"] = df_rl_better["rule based tardiness cost"] - df_rl_better["rl algo tardiness cost"]
 
-# Regrouper par (n, m, X) et ajouter la liste des différences de performance
-summary = df_rl_better.groupby(["n", "m", "X"]).agg(
-    count=("Performance Difference", "size"),  # Nombre d'occurrences
-    performance_differences=("Performance Difference", lambda x: list(x)),  # Liste des différences
-    total_performance_gain=("Performance Difference", "sum")  # Somme des différences
+# Regrouper par (n, m, X) et conserver uniquement les instances où RL est meilleur au moins 2 fois
+summary = df_rl_better.groupby(key_columns).agg(
+    count=("Performance Difference", "size"),  # Nombre de tests où RL est meilleur
+    performance_differences=("Performance Difference", lambda x: list(x))  # Liste des différences
 ).reset_index()
 
-# Trier par la somme totale des gains obtenus par RL (ordre décroissant)
-summary = summary.sort_values(by="total_performance_gain", ascending=False)
+# Filtrer les instances où RL est meilleur dans au moins 2 tests
+summary = summary[summary["count"] >= 2]
+
+# Supprimer la colonne 'count' car elle n'est plus nécessaire
+summary = summary.drop(columns=["count"])
 
 # Sauvegarder le résumé dans un fichier CSV
-summary_file = "results/rl_better_summary_sorted_2.csv"
-summary.to_csv(summary_file, index=False)
+summary_file = "results/filtered_rl_better_instances_6.csv"
+summary[key_columns].to_csv(summary_file, index=False)
 
-
-print(f"✅ Résumé trié enregistré dans : {summary_file}")
+print(f"✅ Résumé enregistré dans : {summary_file}")
