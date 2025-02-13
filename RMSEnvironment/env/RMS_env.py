@@ -580,44 +580,44 @@ class RMSEnv(AECEnv):
         base_reward = -((1/(end_reconfiguration_time - start_reconfiguration_time)) * (tardiness_penality_BF + tardiness_penality_FNS))# + tardiness_penality_WIP))
 
 
-        # # -------------------- (B) Calcul du malus pour buffers à risque --------------------
-        # if hasattr(self, "DELTA_FOR_BREAKDOWN"):
-        #     delta = self.DELTA_FOR_BREAKDOWN
-        # else:
-        #     delta = 50  # valeur par défaut
+        # -------------------- (B) Calcul du malus pour buffers à risque --------------------
+        if hasattr(self, "DELTA_FOR_BREAKDOWN"):
+            delta = self.DELTA_FOR_BREAKDOWN
+        else:
+            delta = 50  # valeur par défaut
 
-        # alpha = getattr(self, "alpha_breakdown", 1.0)  # coefficient du malus
-        # # parfois on définit self.alpha_breakdown = 1.0 dans le __init__ etc.
+        alpha = getattr(self, "alpha_breakdown", 1.0)  # coefficient du malus
+        # parfois on définit self.alpha_breakdown = 1.0 dans le __init__ etc.
 
-        # # On récupère le temps avant la prochaine panne de chaque buffer
-        # time_to_break_list = self.get_time_to_next_breakdown()
+        # On récupère le temps avant la prochaine panne de chaque buffer
+        time_to_break_list = self.get_time_to_next_breakdown()
 
-        # breakdown_malus = 0
-        # for b_idx, buffer in enumerate(self.RMS.job_buffers.job_buffers):
-        #     time_to_break = time_to_break_list[b_idx]
-        #     # Si la panne est prévue sous peu (dans delta) 
-        #     # ET on n'a pas choisi ce mode (b_idx != chosen_mode)
-        #     if 0 < time_to_break <= delta and b_idx != chosen_mode:
-        #         # Ce buffer "va se bloquer bientôt" mais on ne l'a pas reconfiguré
-        #         sum_utp = sum(job.unitTardinessPenalty for job in buffer)
-        #         breakdown_malus += alpha * sum_utp
+        breakdown_malus = 0
+        for b_idx, buffer in enumerate(self.RMS.job_buffers.job_buffers):
+            time_to_break = time_to_break_list[b_idx]
+            # Si la panne est prévue sous peu (dans delta) 
+            # ET on n'a pas choisi ce mode (b_idx != chosen_mode)
+            if 0 < time_to_break <= delta and b_idx != chosen_mode:
+                # Ce buffer "va se bloquer bientôt" mais on ne l'a pas reconfiguré
+                sum_utp = sum(job.unitTardinessPenalty for job in buffer)
+                breakdown_malus += alpha * sum_utp
 
 
-        # # -------------------- (C) Calcul du bonus si le mode choisi est à risque --------------------
-        # bonus_breakdown = 0
-        # beta = getattr(self, "beta_breakdown", 1.0)  # coefficient du bonus
+        # -------------------- (C) Calcul du bonus si le mode choisi est à risque --------------------
+        bonus_breakdown = 0
+        beta = getattr(self, "beta_breakdown", 1.0)  # coefficient du bonus
 
-        # chosen_mode_time_to_break = time_to_break_list[chosen_mode]
-        # # Si le mode choisi a sa panne dans moins de delta → on récompense le fait d'y aller
-        # if 0 < chosen_mode_time_to_break <= delta:
-        #     # On donne un bonus proportionnel au "volume" de pénalité qu'on va potentiellement sauver
-        #     sum_utp_chosen = sum(job.unitTardinessPenalty 
-        #                         for job in self.RMS.job_buffers.job_buffers[chosen_mode])
-        #     bonus_breakdown += beta * sum_utp_chosen
+        chosen_mode_time_to_break = time_to_break_list[chosen_mode]
+        # Si le mode choisi a sa panne dans moins de delta → on récompense le fait d'y aller
+        if 0 < chosen_mode_time_to_break <= delta:
+            # On donne un bonus proportionnel au "volume" de pénalité qu'on va potentiellement sauver
+            sum_utp_chosen = sum(job.unitTardinessPenalty 
+                                for job in self.RMS.job_buffers.job_buffers[chosen_mode])
+            bonus_breakdown += beta * sum_utp_chosen
 
-        # # -------------------- (D) Combinaison finale --------------------
-        # final_reward = base_reward - breakdown_malus + bonus_breakdown
-        return base_reward
+        # -------------------- (D) Combinaison finale --------------------
+        final_reward = base_reward - breakdown_malus + bonus_breakdown
+        return final_reward
 
     def compute_scheduling_agent_reward(self, start_scheduling_time, end_scheduling_time):
         tardiness_penality_BF = 0
