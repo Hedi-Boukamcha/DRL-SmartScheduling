@@ -7,3 +7,4 @@
 /myenv
 RMSEnvironment/components/__pycache__/
 RMSEnvironment/env/__pycache__/
+output_modes_csv/

@@ -165,7 +165,7 @@ parser.add_argument(
     "--prefix-results",
     nargs='+',
     type=str,
-    default="of_training_with_rules_actions_with_breakdowns_new_with_generated_instances_with_new_reward_no_normalization_2_100",
+    default="of_training_with_rules_actions_with_breakdowns_new_with_generated_instances_with_new_reward_no_normalization_correct_breakdowns_without_adding_reward",
     help="List of hidden layer sizes for the fully connected network."
 )
 

@@ -136,7 +136,7 @@ class RMSEnv(AECEnv):
 
 
         # 1) On définit des triggers
-        triggers = [int(0.25 * self.number_of_jobs), int(0.5 * self.number_of_jobs), int(0.75 * self.number_of_jobs), int(1 * self.number_of_jobs)]  
+        triggers = [0.25,0.5 , 0.75 , 1]  
 
         # 2) On génère les breakdown events
         self.breakdown_events = self.generate_breakdown_events_dynamic(
@@ -580,44 +580,44 @@ class RMSEnv(AECEnv):
         base_reward = -((1/(end_reconfiguration_time - start_reconfiguration_time)) * (tardiness_penality_BF + tardiness_penality_FNS))# + tardiness_penality_WIP))
 
 
-        # -------------------- (B) Calcul du malus pour buffers à risque --------------------
-        if hasattr(self, "DELTA_FOR_BREAKDOWN"):
-            delta = self.DELTA_FOR_BREAKDOWN
-        else:
-            delta = 50  # valeur par défaut
+        # # -------------------- (B) Calcul du malus pour buffers à risque --------------------
+        # if hasattr(self, "DELTA_FOR_BREAKDOWN"):
+        #     delta = self.DELTA_FOR_BREAKDOWN
+        # else:
+        #     delta = 50  # valeur par défaut
 
-        alpha = getattr(self, "alpha_breakdown", 1.0)  # coefficient du malus
-        # parfois on définit self.alpha_breakdown = 1.0 dans le __init__ etc.
+        # alpha = getattr(self, "alpha_breakdown", 1.0)  # coefficient du malus
+        # # parfois on définit self.alpha_breakdown = 1.0 dans le __init__ etc.
 
-        # On récupère le temps avant la prochaine panne de chaque buffer
-        time_to_break_list = self.get_time_to_next_breakdown()
+        # # On récupère le temps avant la prochaine panne de chaque buffer
+        # time_to_break_list = self.get_time_to_next_breakdown()
 
-        breakdown_malus = 0
-        for b_idx, buffer in enumerate(self.RMS.job_buffers.job_buffers):
-            time_to_break = time_to_break_list[b_idx]
-            # Si la panne est prévue sous peu (dans delta) 
-            # ET on n'a pas choisi ce mode (b_idx != chosen_mode)
-            if 0 < time_to_break <= delta and b_idx != chosen_mode:
-                # Ce buffer "va se bloquer bientôt" mais on ne l'a pas reconfiguré
-                sum_utp = sum(job.unitTardinessPenalty for job in buffer)
-                breakdown_malus += alpha * sum_utp
+        # breakdown_malus = 0
+        # for b_idx, buffer in enumerate(self.RMS.job_buffers.job_buffers):
+        #     time_to_break = time_to_break_list[b_idx]
+        #     # Si la panne est prévue sous peu (dans delta) 
+        #     # ET on n'a pas choisi ce mode (b_idx != chosen_mode)
+        #     if 0 < time_to_break <= delta and b_idx != chosen_mode:
+        #         # Ce buffer "va se bloquer bientôt" mais on ne l'a pas reconfiguré
+        #         sum_utp = sum(job.unitTardinessPenalty for job in buffer)
+        #         breakdown_malus += alpha * sum_utp
 
 
-        # -------------------- (C) Calcul du bonus si le mode choisi est à risque --------------------
-        bonus_breakdown = 0
-        beta = getattr(self, "beta_breakdown", 1.0)  # coefficient du bonus
+        # # -------------------- (C) Calcul du bonus si le mode choisi est à risque --------------------
+        # bonus_breakdown = 0
+        # beta = getattr(self, "beta_breakdown", 1.0)  # coefficient du bonus
 
-        chosen_mode_time_to_break = time_to_break_list[chosen_mode]
-        # Si le mode choisi a sa panne dans moins de delta → on récompense le fait d'y aller
-        if 0 < chosen_mode_time_to_break <= delta:
-            # On donne un bonus proportionnel au "volume" de pénalité qu'on va potentiellement sauver
-            sum_utp_chosen = sum(job.unitTardinessPenalty 
-                                for job in self.RMS.job_buffers.job_buffers[chosen_mode])
-            bonus_breakdown += beta * sum_utp_chosen
+        # chosen_mode_time_to_break = time_to_break_list[chosen_mode]
+        # # Si le mode choisi a sa panne dans moins de delta → on récompense le fait d'y aller
+        # if 0 < chosen_mode_time_to_break <= delta:
+        #     # On donne un bonus proportionnel au "volume" de pénalité qu'on va potentiellement sauver
+        #     sum_utp_chosen = sum(job.unitTardinessPenalty 
+        #                         for job in self.RMS.job_buffers.job_buffers[chosen_mode])
+        #     bonus_breakdown += beta * sum_utp_chosen
 
-        # -------------------- (D) Combinaison finale --------------------
-        final_reward = base_reward - breakdown_malus + bonus_breakdown
-        return final_reward
+        # # -------------------- (D) Combinaison finale --------------------
+        # final_reward = base_reward - breakdown_malus + bonus_breakdown
+        return base_reward
 
     def compute_scheduling_agent_reward(self, start_scheduling_time, end_scheduling_time):
         tardiness_penality_BF = 0
@@ -771,7 +771,7 @@ class RMSEnv(AECEnv):
         ax.legend(dict_label_handle.values(), dict_label_handle.keys(), loc='best')
 
         # Save the plot
-        output_dir = "breakdowns_events"
+        output_dir = "breakdowns_events_new_method"
         os.makedirs(output_dir, exist_ok=True)
         fig.savefig(os.path.join(output_dir, f"break_down_events_{idx}.png"), bbox_inches="tight")
 
@@ -787,8 +787,8 @@ class RMSEnv(AECEnv):
         offset=10
     ):
         """
-        Génère des pannes dynamiques en sélectionnant le mode où la somme de
-        max(system_time - due_date, 0) * penalty est la plus élevée.
+        Génère des pannes dynamiques en sélectionnant le mode où le nombre
+        de jobs est le plus élevé sur une plage déterminée.
         """
 
         # 1) Trier les jobs par arrival time
@@ -803,48 +803,45 @@ class RMSEnv(AECEnv):
             trigger_index = min(int(ratio * total_jobs), total_jobs - 1)
 
             if last_panne_end == 0:
+                # Si aucune panne antérieure, on prend tous les jobs jusqu'à trigger_index
                 subset = df_sorted[df_sorted["job_rank"] <= trigger_index]
             else:
+                # Sinon, on prend les jobs arrivés après la fin de la dernière panne
+                # et qui sont dans la plage du trigger_index
                 subset = df_sorted[
                     (df_sorted["arrival time"] > last_panne_end) &
                     (df_sorted["job_rank"] <= trigger_index)
                 ]
 
+            # Si le subset est vide, on passe au ratio suivant
             if subset.empty:
                 continue
 
-            # Ici on force la copie pour éviter SettingWithCopyWarning
+            # -- Copie pour éviter le SettingWithCopyWarning
             subset = subset.copy()
 
+            # 2) Sélection du mode : ici, on choisit le mode qui a le plus de jobs dans le subset
+            mode_count = subset.groupby("X").size()
+            mode_to_block = mode_count.idxmax()
 
-            # ---- ICI on calcule la "tardiness" pour chaque job en fonction de self.system_time
-            subset["tardiness_cost"] = subset.apply(
-                lambda row: max(self.system_time - row["due date"], 0) * row["unit tardiness penalty"],
-                axis=1
-            )
-
-            # Somme par mode
-            tardiness_by_mode = subset.groupby("X")["tardiness_cost"].sum()
-
-            # Sélection du mode avec la tardiness la plus grande
-            mode_to_block = tardiness_by_mode.idxmax()
-
-            # 6) Identifier le job "trigger"
+            # 3) Identifier le job "trigger"
             job_trigger = df_sorted[df_sorted["job_rank"] == trigger_index].iloc[0]
             t_trigger = job_trigger["arrival time"]
 
-            # 7) Début de la panne
+            # 4) Début de la panne
             start_time = max(t_trigger + offset, last_panne_end + offset)
 
-            # 8) Calcul de la fin de panne (inchangé)
+            # 5) Calcul de la fin de panne
             df_mode_after = df_sorted[
                 (df_sorted["X"] == mode_to_block) &
                 (df_sorted["arrival time"] >= start_time)
             ].copy()
 
+            # Si moins de 3 jobs après le début, la panne dure 'duration_max'
             if len(df_mode_after) < 3:
                 end_time = start_time + duration_max
             else:
+                # On regarde le temps d'arrivée du 3e job
                 time_third_job = df_mode_after["arrival time"].iloc[2]
                 if (time_third_job - start_time) <= duration_max:
                     end_time = start_time + duration_max

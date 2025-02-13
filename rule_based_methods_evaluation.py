@@ -67,7 +67,12 @@ for rcf_rule, scd_rule in tqdm(rule_combinations, desc="Evaluating rule combinat
 
     # Calculate average tardiness cost for this combination
     avg_tardiness_cost = sum(total_tardiness_cost) / len(total_tardiness_cost)
-    
+    print(
+        f"RCF_rule: A{rcf_rule + 1}",
+        f"SCD_rule: A{scd_rule + 1}",
+        f"Average_Tardiness_Cost: {avg_tardiness_cost}"
+    )
+
     # Store the result for this combination
     results.append({
         "RCF_rule": f"A{rcf_rule + 1}",
@@ -76,7 +81,7 @@ for rcf_rule, scd_rule in tqdm(rule_combinations, desc="Evaluating rule combinat
     })
 
 # Write the results to a CSV file for reporting
-output_csv_path = "comparison/rule_combinations_evaluation_results_paper_generated_instances_data_with_blocked_buffers.csv"
+output_csv_path = "comparison/rule_combinations_evaluation_results_paper_generated_instances_data_with_blocked_buffers_new_method.csv"
 with open(output_csv_path, mode='w', newline='') as csv_file:
     fieldnames = ["RCF_rule", "SCD_rule", "Average_Tardiness_Cost"]
     writer = csv.DictWriter(csv_file, fieldnames=fieldnames)

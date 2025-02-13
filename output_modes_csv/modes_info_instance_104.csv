@@ -1,9 +1,9 @@
 mode;times_selected_before_breakdown;jobs_arrived_before_breakdown;broken_mode
-0;2;9;0
-1;2;9;0
-2;3;17;0
-3;1;16;0
-4;0;10;0
-5;1;12;0
-6;1;8;0
-7;2;18;0
+0;2;2;5
+1;1;1;5
+2;2;5;5
+3;0;5;5
+4;0;0;5
+5;0;7;5
+6;0;1;5
+7;0;4;5
