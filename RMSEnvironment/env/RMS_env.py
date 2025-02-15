@@ -57,7 +57,7 @@ class RMSEnv(AECEnv):
         self.factor = 1.5
         self.beta_breakdown = 1
         self.alpha_breakdown = 1
-        self.DELTA_FOR_BREAKDOWN = 300
+        self.DELTA_FOR_BREAKDOWN = 600
         self.breakdown_on = breakdown_on
         self.total_tardiness_cost = 0
         self.list_of_SCD_rewards = []
@@ -350,9 +350,11 @@ class RMSEnv(AECEnv):
                     if start_time <= self.system_time <= end_time:
 
                         # Add the buffer index to the list
-                        if (len(self.RMS.job_buffers.job_buffers[buffer_index]), start_time) not in self.number_of_jobs_before_breakdown:
-                            self.number_of_jobs_before_breakdown.append((len(self.RMS.job_buffers.job_buffers[buffer_index]), start_time))
-                        
+                        if not any(st == start_time for _, st in self.number_of_jobs_before_breakdown):
+                            # start_time not found → safe to append
+                            self.number_of_jobs_before_breakdown.append(
+                                (len(self.RMS.job_buffers.job_buffers[buffer_index]), start_time)
+                            )
                         buffers_blocked_index_list.append(buffer_index)
 
                         # Set the boolean flag to True
@@ -383,6 +385,17 @@ class RMSEnv(AECEnv):
             self.modes_selected.append((generated_configutration, self.system_time))
             # save the start configuration time in order to used it in the reward computation
             start_reconfiguration_time = self.system_time
+            
+            # push the system time to the setup time, because the system takes setup time to change the configuration 
+            self.system_time = self.system_time + self.setupTime
+ 
+           
+            # save the end configuration time in order to used it in the reward computation
+            end_reconfiguration_time = self.system_time
+
+
+            # compute the reward of the reconfiguration agent  
+            reconfiguration_agent_reward = self.compute_reconfiguration_agent_reward(start_reconfiguration_time, end_reconfiguration_time, generated_configutration)
             # push the system time forward to the maximum completion time of all jobs in progress.
             self.system_time = max([job.completion_times[-1] for job in self.RMS.work_in_progress_jobs])
 
@@ -400,16 +413,7 @@ class RMSEnv(AECEnv):
                 self.RMS.finished_jobs.append(job)
 
             assert len(self.RMS.work_in_progress_jobs) == 0
-            # push the system time to the setup time, because the system takes setup time to change the configuration 
-            self.system_time = self.system_time + self.setupTime
- 
-           
-            # save the end configuration time in order to used it in the reward computation
-            end_reconfiguration_time = self.system_time
 
-
-            # compute the reward of the reconfiguration agent  
-            reconfiguration_agent_reward = self.compute_reconfiguration_agent_reward(start_reconfiguration_time, end_reconfiguration_time, generated_configutration)
             self.list_of_RCF_rewards.append(reconfiguration_agent_reward)
             self.accumulated_RCF_reward = self.accumulated_RCF_reward  + reconfiguration_agent_reward
 
@@ -571,13 +575,12 @@ class RMSEnv(AECEnv):
         for job in self.RMS.finished_jobs:
             z = 1 if job.dueDate < job.completion_times[-1] else 0
             tardiness_penality_FNS = tardiness_penality_FNS +  (z * job.unitTardinessPenalty * (job.completion_times[-1] - max(start_reconfiguration_time, job.dueDate)))
-        # tardiness_penality_WIP = 0
-        # for job in self.RMS.work_in_progress_jobs:
-        #     z = 1 if job.dueDate < job.completion_times[-1] else 0
-        #     tss = job.completion_times[-1] if job.completion_times[-1] == end_reconfiguration_time else end_reconfiguration_time
-        #     tardiness_penality_WIP = tardiness_penality_WIP + (z * job.unitTardinessPenalty * (tss - max(start_reconfiguration_time, job.dueDate)))
-        # print("tardiness_penality_WIP for RCF agent reward:", tardiness_penality_WIP)
-        base_reward = -((1/(end_reconfiguration_time - start_reconfiguration_time)) * (tardiness_penality_BF + tardiness_penality_FNS))# + tardiness_penality_WIP))
+        tardiness_penality_WIP = 0
+        for job in self.RMS.work_in_progress_jobs:
+            z = 1 if job.dueDate < job.completion_times[-1] else 0
+            tss = job.completion_times[-1] if job.completion_times[-1] == end_reconfiguration_time else end_reconfiguration_time
+            tardiness_penality_WIP = tardiness_penality_WIP + (z * job.unitTardinessPenalty * (tss - max(start_reconfiguration_time, job.dueDate)))
+        base_reward = -((1/(end_reconfiguration_time - start_reconfiguration_time)) * (tardiness_penality_BF + tardiness_penality_FNS + tardiness_penality_WIP))
 
 
         # -------------------- (B) Calcul du malus pour buffers à risque --------------------
@@ -588,33 +591,40 @@ class RMSEnv(AECEnv):
 
         alpha = getattr(self, "alpha_breakdown", 1.0)  # coefficient du malus
         # parfois on définit self.alpha_breakdown = 1.0 dans le __init__ etc.
+        
+        indice_break_buffer =  -1
+        breakdown_malus = 0
+        bonus_breakdown = 0
+
+
 
         # On récupère le temps avant la prochaine panne de chaque buffer
         time_to_break_list = self.get_time_to_next_breakdown()
+        if all(x == 999999 for x in time_to_break_list):
+            indice_break_buffer =  -1
+        else:
+            indice_break_buffer = time_to_break_list.index(min(time_to_break_list))
 
-        breakdown_malus = 0
-        for b_idx, buffer in enumerate(self.RMS.job_buffers.job_buffers):
-            time_to_break = time_to_break_list[b_idx]
+            time_to_break = time_to_break_list[indice_break_buffer]
             # Si la panne est prévue sous peu (dans delta) 
             # ET on n'a pas choisi ce mode (b_idx != chosen_mode)
-            if 0 < time_to_break <= delta and b_idx != chosen_mode:
+            if 0 < time_to_break <= delta and indice_break_buffer != chosen_mode:
                 # Ce buffer "va se bloquer bientôt" mais on ne l'a pas reconfiguré
-                sum_utp = sum(job.unitTardinessPenalty for job in buffer)
+                sum_utp = sum(job.unitTardinessPenalty for job in self.RMS.job_buffers.job_buffers[indice_break_buffer])
                 breakdown_malus += alpha * sum_utp
 
 
-        # -------------------- (C) Calcul du bonus si le mode choisi est à risque --------------------
-        bonus_breakdown = 0
-        beta = getattr(self, "beta_breakdown", 1.0)  # coefficient du bonus
-
-        chosen_mode_time_to_break = time_to_break_list[chosen_mode]
-        # Si le mode choisi a sa panne dans moins de delta → on récompense le fait d'y aller
-        if 0 < chosen_mode_time_to_break <= delta:
-            # On donne un bonus proportionnel au "volume" de pénalité qu'on va potentiellement sauver
-            sum_utp_chosen = sum(job.unitTardinessPenalty 
-                                for job in self.RMS.job_buffers.job_buffers[chosen_mode])
-            bonus_breakdown += beta * sum_utp_chosen
-
+            # -------------------- (C) Calcul du bonus si le mode choisi est à risque --------------------
+            beta = getattr(self, "beta_breakdown", 1.0)  # coefficient du bonus
+            
+            if chosen_mode == indice_break_buffer:
+                chosen_mode_time_to_break = time_to_break_list[chosen_mode]
+                # Si le mode choisi a sa panne dans moins de delta → on récompense le fait d'y aller
+                if 0 < chosen_mode_time_to_break <= delta:
+                    # On donne un bonus proportionnel au "volume" de pénalité qu'on va potentiellement sauver
+                    sum_utp_chosen = sum(job.unitTardinessPenalty 
+                                        for job in self.RMS.job_buffers.job_buffers[chosen_mode])
+                    bonus_breakdown += beta * sum_utp_chosen
         # -------------------- (D) Combinaison finale --------------------
         final_reward = base_reward - breakdown_malus + bonus_breakdown
         return final_reward
@@ -624,12 +634,12 @@ class RMSEnv(AECEnv):
         for job in self.RMS.job_buffers.job_buffers[self.current_mode]:
             z = 1 if job.dueDate < end_scheduling_time else 0
             tardiness_penality_BF =tardiness_penality_BF +  (z * job.unitTardinessPenalty * (end_scheduling_time - max(start_scheduling_time, job.dueDate)))
-        # tardiness_penality_WIP = 0
-        # for job in self.RMS.work_in_progress_jobs:
-        #     z = 1 if job.dueDate < end_scheduling_time else 0
-        #     real_end_time = job.completion_times[-1] if job.completion_times[-1] <= end_scheduling_time else end_scheduling_time
-        #     tardiness_penality_WIP = tardiness_penality_WIP +  (z * job.unitTardinessPenalty * (real_end_time - max(start_scheduling_time, job.dueDate)))
-        return -((1/(end_scheduling_time - start_scheduling_time)) * (tardiness_penality_BF))# + tardiness_penality_WIP))
+        tardiness_penality_WIP = 0
+        for job in self.RMS.work_in_progress_jobs:
+            z = 1 if job.dueDate < end_scheduling_time else 0
+            real_end_time = job.completion_times[-1] if job.completion_times[-1] <= end_scheduling_time else end_scheduling_time
+            tardiness_penality_WIP = tardiness_penality_WIP +  (z * job.unitTardinessPenalty * (real_end_time - max(start_scheduling_time, job.dueDate)))
+        return -((1/(end_scheduling_time - start_scheduling_time)) * (tardiness_penality_BF + tardiness_penality_WIP))
 
     def render(self, mode='human'):
         """
@@ -716,6 +726,7 @@ class RMSEnv(AECEnv):
                 # On récupère les pannes triées de ce mode
                 breakdown_list = breakdowns_by_mode[mode]
 
+
                 # On parcourt les pannes de ce mode dans l'ordre
                 previous_end = 0.0  # Au départ, on considère que la "panne précédente" a fini à t=0
                 for (start_t, end_t, nb_jobs_avant_panne) in breakdown_list:
@@ -723,7 +734,7 @@ class RMSEnv(AECEnv):
                     # a) On compte combien de jobs sont arrivés pour ce mode
                     #    entre previous_end et start_t (en excluant start_t)
                     mask_mode = (df["X"] == mode)
-                    mask_time = (df["arrival time"] >= previous_end) & (df["arrival time"] < start_t)
+                    mask_time = (df["arrival time"] < start_t)
                     df_interval = df[mask_mode & mask_time]
                     nb_jobs_arrives = len(df_interval)
 
@@ -735,7 +746,7 @@ class RMSEnv(AECEnv):
                     )
 
                     # c) Afficher le texte : "nb_jobs_avant_panne / nb_jobs_arrives jobs"
-                    texte = f"{nb_jobs_avant_panne}/{nb_jobs_arrives} jobs"
+                    texte = f"{nb_jobs_avant_panne}/{nb_jobs_arrives} jobs avant la panne."
                     ax.text(
                         start_t - 0.1,         # X (légèrement à gauche de la panne)
                         mode + 0.1,            # Y (légèrement au-dessus de la ligne)
@@ -771,7 +782,7 @@ class RMSEnv(AECEnv):
         ax.legend(dict_label_handle.values(), dict_label_handle.keys(), loc='best')
 
         # Save the plot
-        output_dir = "breakdowns_events_new_method"
+        output_dir = "breakdowns_events_new_method_inf"
         os.makedirs(output_dir, exist_ok=True)
         fig.savefig(os.path.join(output_dir, f"break_down_events_{idx}.png"), bbox_inches="tight")
 

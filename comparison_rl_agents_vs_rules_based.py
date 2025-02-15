@@ -191,7 +191,7 @@ config = (
     .api_stack(enable_rl_module_and_learner=False, enable_env_runner_and_connector_v2=False)
 )
 # Load the trained model from the checkpoint
-checkpoint_path = "checkpoints/of_training_with_rules_actions_with_breakdowns_new_with_generated_instances_with_new_reward_no_normalization"  # Replace with the correct path to your checkpoint
+checkpoint_path = "checkpoints/of_training_with_rules_actions_with_breakdowns_new_with_generated_instances_with_new_reward_no_normalization_correct_breakdowns_exploration"  # Replace with the correct path to your checkpoint
 ppo_algo = config.build()
 ppo_algo.restore(checkpoint_path)
 

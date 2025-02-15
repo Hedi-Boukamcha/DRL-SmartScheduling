@@ -37,14 +37,14 @@ results = []
 for rcf_rule, scd_rule in tqdm(rule_combinations, desc="Evaluating rule combinations"):
     # Initialize environment
     env = RMS_env.env(                
-                        instances_data_path='instances/All_test_Inst_pd_generated.csv',
+                        instances_data_path='instances/20_test_instance_per_type_metadata.csv',
                         setupTime=60,
-                        job_list_path="instances/all_test_instances_generated.csv",
+                        job_list_path="instances/20_test_instance_per_type.csv",
                         breakdown_on=True)
     
     total_tardiness_cost = []
     # Run evaluation for 24 episodes
-    for _ in tqdm(range(240)):
+    for _ in tqdm(range(1600)):
         env.reset(seed=42)
         for agent in env.agent_iter():
             observation, reward, termination, truncation, info = env.last()
@@ -81,7 +81,7 @@ for rcf_rule, scd_rule in tqdm(rule_combinations, desc="Evaluating rule combinat
     })
 
 # Write the results to a CSV file for reporting
-output_csv_path = "comparison/rule_combinations_evaluation_results_paper_generated_instances_data_with_blocked_buffers_new_method.csv"
+output_csv_path = "comparison/rule_combinations_evaluation_results_paper_generated_instances_data_with_blocked_buffers_new_method_large_data.csv"
 with open(output_csv_path, mode='w', newline='') as csv_file:
     fieldnames = ["RCF_rule", "SCD_rule", "Average_Tardiness_Cost"]
     writer = csv.DictWriter(csv_file, fieldnames=fieldnames)

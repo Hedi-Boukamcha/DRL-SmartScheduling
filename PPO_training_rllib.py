@@ -138,13 +138,13 @@ parser.add_argument(
 parser.add_argument(
     "--learning-rate-rcf",
     type=float,
-    default=1e-4,
+    default=1e-5,
     help="Learning rate for the RCF policy."
 )
 parser.add_argument(
     "--learning-rate-scd",
     type=float,
-    default=1e-5,
+    default=1e-6,
     help="Learning rate for the SCD policy."
 )
 parser.add_argument(
@@ -165,7 +165,7 @@ parser.add_argument(
     "--prefix-results",
     nargs='+',
     type=str,
-    default="of_training_with_rules_actions_with_breakdowns_new_with_generated_instances_with_new_reward_no_normalization_correct_breakdowns_with_reward",
+    default="of_training_with_rules_actions_with_breakdowns_new_with_generated_instances_with_new_reward_no_normalization_correct_breakdowns_exploration",
     help="List of hidden layer sizes for the fully connected network."
 )
 
@@ -220,6 +220,11 @@ if __name__ == "__main__":
         PPOConfig()
         .environment("RMS_train", disable_env_checking=True)
         .env_runners(num_env_runners=args.num_env_runners, num_gpus_per_env_runner=0,batch_mode="truncate_episodes")
+        .exploration(
+            exploration_config={
+                "type": "StochasticSampling",  # default for PPO, but confirm it’s used
+            }
+        )
         .multi_agent(
         policies={
             "RCF": (
@@ -235,6 +240,11 @@ if __name__ == "__main__":
                         "custom_model": "custom_model_rcf",  # Specify the custom model for RCF
                     },
                     "lr": args.learning_rate_rcf
+                    # "lr_schedule": [
+                    #     [0,       args.learning_rate_rcf],         # up to step 0 ...
+                    #     [200000,  args.learning_rate_rcf / 10.0],  # after 200k steps ...
+                    #     [500000,  args.learning_rate_rcf / 100.0], # after 500k steps, etc.
+                    # ],
                 },
             ),
             "SCD": (
@@ -251,6 +261,11 @@ if __name__ == "__main__":
                         "custom_model": "custom_model_scd",  # Specify the custom model for SCD
                     },
                     "lr": args.learning_rate_scd
+                    # "lr_schedule": [
+                    #     [0,       args.learning_rate_scd],
+                    #     [200000,  args.learning_rate_scd / 10.0],
+                    #     [500000,  args.learning_rate_scd / 100.0],
+                    # ],
                 },
 
             ),

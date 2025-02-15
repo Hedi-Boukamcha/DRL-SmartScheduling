@@ -1,6 +1,7 @@
-from RMSEnvironment.env import RMS_env_with_action_mask
+from RMSEnvironment.env import RMS_env
 from tqdm import tqdm
-env = RMS_env_with_action_mask.env(instances_data_path='instances/All_test_Inst_pd_generated.csv', setupTime=60,  job_list_path="instances/all_test_instances_generated.csv")
+env = RMS_env.env(instances_data_path='instances/All_test_Inst_pd_generated.csv', setupTime=60,  
+                                   job_list_path="instances/all_test_instances_generated.csv", breakdown_on=True)
 i = 0
 total_tardiness_cost = []
 for _ in tqdm(range(240)):
