@@ -165,7 +165,7 @@ parser.add_argument(
     "--prefix-results",
     nargs='+',
     type=str,
-    default="of_training_with_rules_actions_with_breakdowns_new_with_generated_instances_with_new_reward_no_normalization_correct_breakdowns_exploration",
+    default="of_training_with_rules_actions_without_breakdown_with_generated_instances_with_new_reward_no_normalization_with_exploration",
     help="List of hidden layer sizes for the fully connected network."
 )
 
@@ -183,7 +183,7 @@ if __name__ == "__main__":
                 instances_data_path='instances/generated_train_instances.csv',
                 setupTime=60,
                 job_list_path="instances/all_test_instances_generated.csv",
-                breakdown_on=True
+                breakdown_on=False
             )
         )
 

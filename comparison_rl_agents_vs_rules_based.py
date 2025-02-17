@@ -22,7 +22,7 @@ torch, nn = try_import_torch()
 import os
 
 # Ensure the 'dist' directory exists
-output_dir = "actions_distributions"
+output_dir = "actions_distributions_large"
 os.makedirs(output_dir, exist_ok=True)
 
 
@@ -115,9 +115,9 @@ def agent_to_policy_map(agent_id):
 def eval_env_creator(args):
     return PettingZooEnv(
         RMS_env.env(
-            instances_data_path='instances/All_test_Inst_pd_generated.csv',
+            instances_data_path='instances/20_test_instance_per_type_metadata.csv',
             setupTime=60,
-            job_list_path="instances/all_test_instances_generated.csv",
+            job_list_path="instances/20_test_instance_per_type.csv",
             breakdown_on=True,
             # save_features=False
         )
@@ -126,9 +126,9 @@ def eval_env_creator(args):
 def eval_env_creator_for_rules(args):
     return PettingZooEnv(
         RMS_env.env(
-            instances_data_path='instances/All_test_Inst_pd_generated.csv',
+            instances_data_path='instances/20_test_instance_per_type_metadata.csv',
             setupTime=60,
-            job_list_path="instances/all_test_instances_generated.csv",
+            job_list_path="instances/20_test_instance_per_type.csv",
             breakdown_on=True,
             # save_features=False
         )
@@ -191,7 +191,7 @@ config = (
     .api_stack(enable_rl_module_and_learner=False, enable_env_runner_and_connector_v2=False)
 )
 # Load the trained model from the checkpoint
-checkpoint_path = "checkpoints/of_training_with_rules_actions_with_breakdowns_new_with_generated_instances_with_new_reward_no_normalization_correct_breakdowns_exploration"  # Replace with the correct path to your checkpoint
+checkpoint_path = "checkpoints_computecanada/exp"  # Replace with the correct path to your checkpoint
 ppo_algo = config.build()
 ppo_algo.restore(checkpoint_path)
 
@@ -201,7 +201,6 @@ env_rl = eval_env_creator(None)
 
 env_rule_based = eval_env_creator_for_rules(None)
 # Run inference
-env_rl.reset()
 env_rl = env_rl.env
 
 # Initialize counters for actions for both policies
@@ -210,7 +209,7 @@ scd_action_counts = {i: 0 for i in range(8)}  # SCD has 8 possible actions (0, 1
 
 rl_total_tardiness_cost = []
 
-for _ in tqdm(range(240)):
+for _ in tqdm(range(1600)):
     RCF_episode_reward = 0
     env_rl.reset(seed=42)
     for agent in env_rl.agent_iter():
@@ -244,13 +243,12 @@ for _ in tqdm(range(240)):
     rl_total_tardiness_cost.append(env_rl.total_tardiness_cost)
 #rules_based_inference
 # Run inference
-env_rule_based.reset()
 env_rule_based =env_rule_based.env
 
 rcf_rule, scd_rule = 1, 1
 rule_based_total_tardiness_cost = []
 # Run evaluation for 24 episodes
-for _ in tqdm(range(240)):
+for _ in tqdm(range(1600)):
     env_rule_based.reset(seed=42)
     for agent in env_rule_based.agent_iter():
         observation, reward, termination, truncation, info = env_rule_based.last()

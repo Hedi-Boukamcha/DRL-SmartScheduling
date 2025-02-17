@@ -474,15 +474,15 @@ class RMSEnv(AECEnv):
 
                 # if True:
                 #     self.RMS.save_features()
-                if self.breakdown_on:
-                    self.MAX_TIME_HORIZON = self.system_time
-                    self.plot_breakdowns_events_all_modes_with_counts(self.executed_instances,
-                                                                      self.breakdown_events,
-                                                                      self.number_of_jobs_before_breakdown,
-                                                                      self.number_of_modes,
-                                                                      self.jobs_dataframe,
-                                                                      self.system_time
-                                                                      )
+            if self.breakdown_on:
+                self.MAX_TIME_HORIZON = self.system_time
+                self.plot_breakdowns_events_all_modes_with_counts(self.executed_instances,
+                                                                    self.breakdown_events,
+                                                                    self.number_of_jobs_before_breakdown,
+                                                                    self.number_of_modes,
+                                                                    self.jobs_dataframe,
+                                                                    self.system_time
+                                                                    )
         self._accumulate_rewards()
 
     def calculate_breakdown_percentage(self):
@@ -782,7 +782,7 @@ class RMSEnv(AECEnv):
         ax.legend(dict_label_handle.values(), dict_label_handle.keys(), loc='best')
 
         # Save the plot
-        output_dir = "breakdowns_events_new_method_inf"
+        output_dir = "breakdowns_events_new_method_tot"
         os.makedirs(output_dir, exist_ok=True)
         fig.savefig(os.path.join(output_dir, f"break_down_events_{idx}.png"), bbox_inches="tight")
 
