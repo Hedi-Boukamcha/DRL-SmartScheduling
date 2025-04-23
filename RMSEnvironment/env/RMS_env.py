@@ -130,6 +130,7 @@ class RMSEnv(AECEnv):
         self.jobs_dataframe["arrived"] = 0
         self.system_time = 0
         self.reconfigure = True
+        self.number_of_changing_mode = 0
         
 
         # Generate breakdown events based on a specified percentage
@@ -139,12 +140,7 @@ class RMSEnv(AECEnv):
         triggers = [0.25,0.5 , 0.75 , 1]  
 
         # 2) On génère les breakdown events
-        self.breakdown_events = self.generate_breakdown_events_dynamic(
-            self.jobs_dataframe,
-            triggers,
-            duration_max=600,
-            offset=10
-        )
+        self.breakdown_events = self.panne_par_mode_600(m=self.number_of_machines, n=self.number_of_jobs, X=self.number_of_modes, mean_dur=600, delta=100, seed=None)
 
         self.current_mode = 0
         self.jobs_processed_in_current_mode = 0
@@ -325,6 +321,7 @@ class RMSEnv(AECEnv):
                                                                     completion_times= [None for _ in range(self.number_of_machines)]))
         # if the selected agent is the RCF
         elif agent =='RCF':
+            self.number_of_changing_mode = self.number_of_changing_mode + 1
 
             self.jobs_processed_in_current_mode = 0
             
@@ -374,11 +371,12 @@ class RMSEnv(AECEnv):
                 if candidates:
                     # Just pick the first candidate
                     freed_buffer = candidates[0]
-                    print(f"Selected blocked-but-non-empty buffer: {freed_buffer}")
+                    # print(f"Selected blocked-but-non-empty buffer: {freed_buffer}")
                 else:
                     print("No blocked-but-non-empty buffer exists.")
                 if freed_buffer in off_buffers:
                     off_buffers.remove(freed_buffer)
+                    self.system_time = self.get_panne_for_mode(self.breakdown_events, freed_buffer)[1]
                 
             # generate the configuration based on the action (strategy)
             generated_configutration = self.RMS.generate_reconfiguration(action, self.system_time,  list(set(off_buffers)))
@@ -789,81 +787,96 @@ class RMSEnv(AECEnv):
         # Close the figure
         plt.close(fig)
 
-
-    def generate_breakdown_events_dynamic(
-        self,
-        df_jobs,
-        trigger_ratios=[0.2, 0.5, 0.8],
-        duration_max=200,
-        offset=10
-    ):
+    def get_panne_for_mode(self, pannes_list, mode):
         """
-        Génère des pannes dynamiques en sélectionnant le mode où le nombre
-        de jobs est le plus élevé sur une plage déterminée.
+        Renvoie la première panne de pannes_list dont le champ 'mode_to_block' == mode.
+        Si aucune panne n'est trouvée, renvoie None.
         """
+        return next((t for t in pannes_list if t[2] == mode), None)
 
-        # 1) Trier les jobs par arrival time
-        df_sorted = df_jobs.sort_values(by="arrival time").reset_index(drop=True)
-        df_sorted["job_rank"] = df_sorted.index + 1
 
-        breakdown_events = []
-        last_panne_end = 0.0
-        total_jobs = len(df_sorted)
+    def panne_par_mode_600(self, m, n, X, mean_dur=600, delta=100, seed=None):
+        """
+        Génère une panne par mode et retourne une liste de tuples
+        (start_time, end_time, mode_to_block, False).
+        """
+        # Table des horizons selon (m,n)
+        HORIZON_MAP = {
+            (3,  50): 1528.125, (3,  80): 2296.500, (3, 100): 2899.500,
+            (3, 120): 3375.000, (3, 150): 4194.125,
+            (4,  50): 1567.875, (4,  80): 2368.625, (4, 100): 2947.375,
+            (4, 120): 3438.125, (4, 150): 4298.500,
+            (6,  50): 1711.625, (6,  80): 2604.375, (6, 100): 3041.000,
+            (6, 120): 3671.250, (6, 150): 4530.625,
+            (8,  50): 1833.750, (8,  80): 2731.000, (8, 100): 3328.000,
+            (8, 120): 3842.000, (8, 150): 4663.000,
+        }
 
-        for ratio in trigger_ratios:
-            trigger_index = min(int(ratio * total_jobs), total_jobs - 1)
+        key = (m, n)
+        if key not in HORIZON_MAP:
+            raise ValueError(f"Aucun horizon défini pour m={m}, n={n}")
+        rng = np.random.default_rng(seed)
+        L_m = HORIZON_MAP[key] + self.setupTime * self.number_of_modes * 2
+        while True:
+            # 1) Tirage des instants de début
+            starts   = rng.uniform(0, L_m, size=X)
+            # 2) Durées autour de 600 ± delta
+            durations = rng.uniform(mean_dur - delta,
+                                    mean_dur + delta,
+                                    size=X)
+            # 3) On s’assure que la panne finit avant L_m
+            # durations = np.minimum(durations, L_m - starts)
 
-            if last_panne_end == 0:
-                # Si aucune panne antérieure, on prend tous les jobs jusqu'à trigger_index
-                subset = df_sorted[df_sorted["job_rank"] <= trigger_index]
-            else:
-                # Sinon, on prend les jobs arrivés après la fin de la dernière panne
-                # et qui sont dans la plage du trigger_index
-                subset = df_sorted[
-                    (df_sorted["arrival time"] > last_panne_end) &
-                    (df_sorted["job_rank"] <= trigger_index)
-                ]
+            ends = starts + durations
 
-            # Si le subset est vide, on passe au ratio suivant
-            if subset.empty:
-                continue
+            # Condition : on rejette uniquement si tous les modes se chevauchent entièrement
+            # i.e. intersection de tous les intervalles non vide
+            # starts.max() < ends.min() <=> il existe un t tel que t in ∩[start,end]
+            if starts.max() >= ends.min():
+                break  # OK, il y a au moins un mode non en panne à cet instant
 
-            # -- Copie pour éviter le SettingWithCopyWarning
-            subset = subset.copy()
-
-            # 2) Sélection du mode : ici, on choisit le mode qui a le plus de jobs dans le subset
-            mode_count = subset.groupby("X").size()
-            mode_to_block = mode_count.idxmax()
-
-            # 3) Identifier le job "trigger"
-            job_trigger = df_sorted[df_sorted["job_rank"] == trigger_index].iloc[0]
-            t_trigger = job_trigger["arrival time"]
-
-            # 4) Début de la panne
-            start_time = max(t_trigger + offset, last_panne_end + offset)
-
-            # 5) Calcul de la fin de panne
-            df_mode_after = df_sorted[
-                (df_sorted["X"] == mode_to_block) &
-                (df_sorted["arrival time"] >= start_time)
-            ].copy()
-
-            # Si moins de 3 jobs après le début, la panne dure 'duration_max'
-            if len(df_mode_after) < 3:
-                end_time = start_time + duration_max
-            else:
-                # On regarde le temps d'arrivée du 3e job
-                time_third_job = df_mode_after["arrival time"].iloc[2]
-                if (time_third_job - start_time) <= duration_max:
-                    end_time = start_time + duration_max
+        # 4) Construction de la liste de tuples mode∈{0..X-1}
+        return [
+            (float(s), float(e), int(mode), False)
+            for mode, s, e in zip(range(X), starts, ends)
+        ]
+    def compute_makespan_with_releases(self, proc_times: np.ndarray,
+                                    releases: np.ndarray) -> float:
+        """
+        Simule un flow-shop permutation avec dates de libération (arrival times).
+        
+        Parameters
+        ----------
+        proc_times : np.ndarray, shape (n_jobs, m_machines)
+            p_{i,j} : temps de traitement du job i sur la machine j (j=0..m-1).
+        releases : np.ndarray, shape (n_jobs,)
+            r_i : date de libération (arrival time) du job i.
+        
+        Returns
+        -------
+        float
+            Makespan C_{n,m}.
+        """
+        n, m = proc_times.shape
+        # Matrice des C[i,j]
+        C = np.zeros((n, m), dtype=float)
+        
+        for i in range(n):
+            for j in range(m):
+                if j == 0:
+                    # machine 1 : tenir compte de la libération r_i
+                    if i == 0:
+                        S = max(releases[i], 0.0)
+                    else:
+                        S = max(releases[i], C[i-1, 0])
                 else:
-                    end_time = time_third_job
-
-            breakdown_events.append((start_time, end_time, mode_to_block, False))
-            last_panne_end = end_time
-
-        return breakdown_events
-
+                    # machines 2..m
+                    if i == 0:
+                        S = C[0, j-1]
+                    else:
+                        S = max(C[i, j-1], C[i-1, j])
+                C[i, j] = S + proc_times[i, j]
+        return C[-1, -1]
 
     def get_time_to_next_breakdown(self):
         """

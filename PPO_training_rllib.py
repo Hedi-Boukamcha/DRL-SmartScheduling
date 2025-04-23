@@ -183,7 +183,7 @@ if __name__ == "__main__":
                 instances_data_path='instances/generated_train_instances.csv',
                 setupTime=60,
                 job_list_path="instances/all_test_instances_generated.csv",
-                breakdown_on=False
+                breakdown_on=True
             )
         )
 
