@@ -183,7 +183,10 @@ if __name__ == "__main__":
                 instances_data_path='instances/generated_train_instances.csv',
                 setupTime=60,
                 job_list_path="instances/all_test_instances_generated.csv",
-                breakdown_on=True
+                breakdown_on=True,
+                delay_percentage=10, 
+                delta_percentage=5, 
+                fraction=4
             )
         )
 
@@ -193,7 +196,10 @@ if __name__ == "__main__":
                 instances_data_path='instances/All_test_Inst_pd_generated.csv',
                 setupTime=60,
                 job_list_path="instances/all_test_instances_generated.csv",
-                breakdown_on=True
+                breakdown_on=True,
+                delay_percentage=10,
+                delta_percentage=5,
+                fraction=4
             )
         )
 

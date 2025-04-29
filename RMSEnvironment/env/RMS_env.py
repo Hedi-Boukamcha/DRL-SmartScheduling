@@ -50,12 +50,15 @@ class RMSEnv(AECEnv):
                  "is_parallelizable": False,
                  }
 
-    def __init__(self, instances_data_path: str, setupTime: int,  job_list_path: str, breakdown_on: bool):
+    def __init__(self, instances_data_path: str, setupTime: int,  job_list_path: str, breakdown_on: bool, delay_percentage: int, delta_percentage: int, fraction: int):
         super().__init__()
         self.nprc =3
         self.nrm = 3
         self.factor = 1.5
         self.beta_breakdown = 1
+        self.delay_percentage = delay_percentage 
+        self.delta_percentage = delta_percentage
+        self.fraction = fraction
         self.alpha_breakdown = 1
         self.DELTA_FOR_BREAKDOWN = 600
         self.breakdown_on = breakdown_on
@@ -140,7 +143,7 @@ class RMSEnv(AECEnv):
         triggers = [0.25,0.5 , 0.75 , 1]  
 
         # 2) On génère les breakdown events
-        self.breakdown_events = self.panne_par_mode_600(m=self.number_of_machines, n=self.number_of_jobs, X=self.number_of_modes, mean_dur=600, delta=100, seed=None)
+        self.breakdown_events = self.panne_par_mode_600(m=self.number_of_machines, n=self.number_of_jobs, X=self.number_of_modes, delay_percentage=10, delta_percentage=2, fraction=4, seed=None)
 
         self.current_mode = 0
         self.jobs_processed_in_current_mode = 0
@@ -795,7 +798,7 @@ class RMSEnv(AECEnv):
         return next((t for t in pannes_list if t[2] == mode), None)
 
 
-    def panne_par_mode_600(self, m, n, X, mean_dur=600, delta=100, seed=None):
+    def panne_par_mode_600(self, m, n, X, delay_percentage=10, delta_percentage=5, fraction=4, seed=None):
         """
         Génère une panne par mode et retourne une liste de tuples
         (start_time, end_time, mode_to_block, False).
@@ -819,10 +822,10 @@ class RMSEnv(AECEnv):
         L_m = HORIZON_MAP[key] + self.setupTime * self.number_of_modes * 2
         while True:
             # 1) Tirage des instants de début
-            starts   = rng.uniform(0, L_m, size=X)
+            starts   = rng.uniform(L_m/fraction, L_m, size=X)
             # 2) Durées autour de 600 ± delta
-            durations = rng.uniform(mean_dur - delta,
-                                    mean_dur + delta,
+            durations = rng.uniform(delay_percentage*L_m/100 - delta_percentage*L_m/100,
+                                    delay_percentage*L_m/100 + delta_percentage*L_m/100,
                                     size=X)
             # 3) On s’assure que la panne finit avant L_m
             # durations = np.minimum(durations, L_m - starts)
