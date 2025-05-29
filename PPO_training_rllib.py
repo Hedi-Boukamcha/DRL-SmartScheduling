@@ -165,7 +165,7 @@ parser.add_argument(
     "--prefix-results",
     nargs='+',
     type=str,
-    default="of_training_with_rules_actions_without_breakdown_with_generated_instances_with_new_reward_no_normalization_with_exploration",
+    default="training_results_with_breakdowns_in_the_second_half_with_modification_in_system_time",
     help="List of hidden layer sizes for the fully connected network."
 )
 
@@ -184,9 +184,10 @@ if __name__ == "__main__":
                 setupTime=60,
                 job_list_path="instances/all_test_instances_generated.csv",
                 breakdown_on=True,
-                delay_percentage=10, 
-                delta_percentage=5, 
-                fraction=4
+                delay_percentage=5, 
+                delta_percentage=2, 
+                fraction=2,
+                csv_file_name_of_final_system_time="final_system_times.csv",
             )
         )
 
@@ -197,9 +198,10 @@ if __name__ == "__main__":
                 setupTime=60,
                 job_list_path="instances/all_test_instances_generated.csv",
                 breakdown_on=True,
-                delay_percentage=10,
-                delta_percentage=5,
-                fraction=4
+                delay_percentage=5, 
+                delta_percentage=5, 
+                fraction=2,
+                csv_file_name_of_final_system_time="final_system_times.csv",
             )
         )
 
@@ -302,8 +304,8 @@ if __name__ == "__main__":
 
     algo = config.build(logger_creator=custom_log_creator("ray_results", args.prefix_results))
     
-    # # reload pre-trained model
-    # checkpoint_path = "/home/wael/myprojects/pettingZooTuto/checkpoints_best_with_more_exploration_SCD_lr1e-06_RCF_lr1e-05"  # Replace with the correct path to your checkpoint
+    # reload pre-trained model
+    # checkpoint_path = "/home/wael/myprojects/RMSWithRL/checkpoints/training_results_with_breakdowns_in_half_of_estimated_final_system_time"  # Replace with the correct path to your checkpoint
     # algo = config.build()
     # algo.restore(checkpoint_path)
 
