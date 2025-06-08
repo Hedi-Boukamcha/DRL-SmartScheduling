@@ -322,3 +322,37 @@ if param == "RCF":
 
 # # Save the plot to a file
 # plt.savefig("comparison_plots.png")
+
+
+# import pandas as pd
+
+# # Load the two input CSV files
+# df_40000 = pd.read_csv("final_system_times_40000.csv")
+# df_metadata = pd.read_csv("new_instances/5_test_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e_metadata.csv")
+
+# # Rename columns in df_metadata to match those in df_40000
+# df_metadata_renamed = df_metadata.rename(columns={
+#     'n': 'number_of_jobs',
+#     'm': 'number_of_machines',
+#     'X': 'number_of_modes',
+#     'arrival_rate': 'lambda_arrival_rate'
+# })
+
+# # Drop 'start' and 'end' columns as they are not needed
+# df_metadata_renamed = df_metadata_renamed.drop(columns=['start', 'end'])
+
+# # Merge df_metadata_renamed with df_40000 on matching instance type characteristics
+# df_result = pd.merge(
+#     df_metadata_renamed,
+#     df_40000.drop(columns=['instance_id']),
+#     on=['number_of_jobs', 'number_of_machines', 'number_of_modes', 'lambda_arrival_rate', 'nb_f', 'nb_e'],
+#     how='left'
+# )
+
+# # Reorder columns to match the desired output format
+# df_result = df_result[['instance_id', 'number_of_machines', 'number_of_modes', 'number_of_jobs',
+#                        'lambda_arrival_rate', 'nb_e', 'nb_f', 'final_system_time']]
+
+# # Save the result to a new CSV file
+# output_path = "final_system_times_20000.csv"
+# df_result.to_csv(output_path, index=False)

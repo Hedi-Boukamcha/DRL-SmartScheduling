@@ -50,7 +50,7 @@ class RMSEnv(AECEnv):
                  "is_parallelizable": False,
                  }
 
-    def __init__(self, instances_data_path: str, setupTime: int,  job_list_path: str, breakdown_on: bool, delay_percentage: int, delta_percentage: int, fraction: int, csv_file_name_of_final_system_time: str = None):
+    def __init__(self, instances_data_path: str, setupTime: int,  job_list_path: str, breakdown_on: bool, delay_percentage: int, delta_percentage: int, fraction: int,  csv_file_name_of_final_system_time: str = None):
         super().__init__()
         self.nprc =3
         self.nrm = 3
@@ -83,6 +83,7 @@ class RMSEnv(AECEnv):
         self.agents = self.possible_agents[:]  # Active agents at the start of the episode
         self._obs_space_in_preferred_format = True
         self.percentage_breakdowns = 0
+
         self.observation_spaces = {
             'RCF': Dict(
                 {
@@ -112,6 +113,7 @@ class RMSEnv(AECEnv):
         self.first_step = True
         instance_features = self.instances_data.iloc[self.executed_instances]
         self.instance_id = instance_features["instance_id"]
+        # self.final_system_time = 
         self.final_system_time = self.final_system_time_df[self.final_system_time_df["instance_id"] == self.instance_id]["final_system_time"].values[0]
         self.list_jobs_processed_idx = []
         self.half_time = 0
@@ -121,6 +123,17 @@ class RMSEnv(AECEnv):
         number_of_machines = instance_features["m"]
         number_of_modes = instance_features["X"]
         number_of_jobs = instance_features["n"]
+        self.lambda_arrival_rate = instance_features["arrival_rate"]
+        self.nb_f = instance_features['nb_f']
+        self.nb_e = instance_features['nb_e']
+
+        if instance_features['nb_f'] != '-':
+            unavailability_type = 'nb_f'
+            unavailability_value = int(instance_features['nb_f'])
+        else:
+            unavailability_type = 'nb_e'
+            unavailability_value = int(instance_features['nb_e'])
+
         self.executed_instances = self.executed_instances + 1
         self.total_tardiness_cost = 0
         self.completed_jobs = 0
@@ -142,12 +155,16 @@ class RMSEnv(AECEnv):
 
         # Generate breakdown events based on a specified percentage
 
-
-        # 1) On définit des triggers
-        
+        if self.breakdown_on:
+            # 1) On définit des triggers
+            if unavailability_type == 'nb_f':
+                self.breakdown_events = self.panne_par_mode_600(self.number_of_modes, self.final_system_time/2, delay_percentage=10, delta=5, fraction=20, seed=None, n_breakdowns_per_mode=unavailability_value)
+            elif unavailability_type == 'nb_e':
+                self.breakdown_events = self.panne_par_mode_600(self.number_of_modes, self.final_system_time, delay_percentage=5, delta=5, fraction=2, seed=None, n_breakdowns_per_mode=unavailability_value)
+        else:
+            self.breakdown_events = []
 
         # 2) On génère les breakdown events
-        self.breakdown_events = self.panne_par_mode_600(self.number_of_modes, self.final_system_time, delay_percentage=self.delay_percentage, delta_percentage=self.delay_percentage, fraction=self.fraction, seed=None, n_breakdowns_per_mode=1)
 
         self.current_mode = 0
         self.jobs_processed_in_current_mode = 0
@@ -333,6 +350,17 @@ class RMSEnv(AECEnv):
             self.number_of_changing_mode = self.number_of_changing_mode + 1
 
             self.jobs_processed_in_current_mode = 0
+
+            # save the start configuration time in order to used it in the reward computation
+            start_reconfiguration_time = self.system_time
+            
+
+            # push the system time forward to the maximum completion time of all jobs in progress.
+            self.system_time = max([job.completion_times[-1] for job in self.RMS.work_in_progress_jobs])
+
+            # push the system time to the setup time, because the system takes setup time to change the configuration 
+            self.system_time = self.system_time + self.setupTime
+ 
             
             # Initialize an empty list to store buffer indices affected by breakdowns
             buffers_blocked_index_list, buffers_empty_index_list = [], []
@@ -341,7 +369,7 @@ class RMSEnv(AECEnv):
                 for i, (start_time, end_time, buffer_index, breakdown_flag) in enumerate(self.breakdown_events):
 
                     # Check if the system time falls within the breakdown period
-                    if start_time <= self.system_time + max([job.completion_times[-1] for job in self.RMS.work_in_progress_jobs])<= end_time:
+                    if start_time <= self.system_time <= end_time:
 
                         # Add the buffer index to the list
                         if not any(st == start_time for _, st in self.number_of_jobs_before_breakdown):
@@ -367,27 +395,19 @@ class RMSEnv(AECEnv):
 
                 if candidates:
                     # Just pick the first candidate
-                    freed_buffer = self.get_closest_active_breakdown_buffer(buffers_blocked_index_list, buffers_empty_index_list)
+                    breakdown_event_i = self.get_closest_active_breakdown_buffer(buffers_blocked_index_list, buffers_empty_index_list)
                     # print(f"Selected blocked-but-non-empty buffer: {freed_buffer}")
                 else:
                     print("No blocked-but-non-empty buffer exists.")
-                if freed_buffer in off_buffers:
-                    off_buffers.remove(freed_buffer)
-                    self.system_time = self.get_panne_for_mode(self.breakdown_events, freed_buffer)[1]
+                if self.breakdown_events[breakdown_event_i][2] in off_buffers:
+                    off_buffers.remove(self.breakdown_events[breakdown_event_i][2])
+                    self.system_time = self.breakdown_events[breakdown_event_i][1]
+
                 
             # generate the configuration based on the action (strategy)
             generated_configutration = self.RMS.generate_reconfiguration(action, self.system_time,  list(set(off_buffers)))
             self.modes_selected.append((generated_configutration, self.system_time))
-            # save the start configuration time in order to used it in the reward computation
-            start_reconfiguration_time = self.system_time
-            
 
-            # push the system time forward to the maximum completion time of all jobs in progress.
-            self.system_time = max([job.completion_times[-1] for job in self.RMS.work_in_progress_jobs])
-
-            # push the system time to the setup time, because the system takes setup time to change the configuration 
-            self.system_time = self.system_time + self.setupTime
- 
            
             # save the end configuration time in order to used it in the reward computation
             end_reconfiguration_time = self.system_time
@@ -472,31 +492,43 @@ class RMSEnv(AECEnv):
 
                 # if True:
                 #     self.RMS.save_features()
+            if True:
+                self.RMS.save_features()
             if self.breakdown_on:
                 self.MAX_TIME_HORIZON = self.system_time
                 self.plot_breakdowns_events_all_modes_with_counts(self.executed_instances,
                                                                     self.breakdown_events,
-                                                                    self.number_of_jobs_before_breakdown,
                                                                     self.number_of_modes,
                                                                     self.system_time,
-                                                                    self.final_system_time)
+                                                                    self.final_system_time,
+                                                                    True)
                 
         self._accumulate_rewards()
 
 
     def get_closest_active_breakdown_buffer(self, buffers_blocked_index_list, buffers_empty_index_list):
+        # Candidats = buffers bloqués mais pas vides
         candidates = [buf for buf in buffers_blocked_index_list if buf not in buffers_empty_index_list]
-        closest_buffer_index = None
-        min_time_diff = float('inf')
+        sorted_candidates = []
 
+        # On stocke (time_diff, i) trié par proximité
         for i, (start_time, end_time, buffer_index, breakdown_flag) in enumerate(self.breakdown_events):
             if buffer_index in candidates and start_time <= self.system_time <= end_time:
                 time_diff = abs(end_time - self.system_time)
-                if time_diff < min_time_diff:
-                    min_time_diff = time_diff
-                    closest_buffer_index = buffer_index
+                sorted_candidates.append((time_diff, i))
 
-        return closest_buffer_index
+        # Trier par temps le plus proche
+        sorted_candidates.sort()
+
+        for _, i in sorted_candidates:
+            buffer_index = self.breakdown_events[i][2]  # récupérer le buffer index depuis l'événement
+            if len(self.RMS.job_buffers.job_buffers[buffer_index]) > 0:
+                return i  # Retourne l’index de l’événement dans breakdown_events
+            else:
+                print(f"Buffer {buffer_index} is empty, skipping.")
+
+        return None  # Aucun buffer valide trouvé
+
 
     def calculate_breakdown_percentage(self):
         """
@@ -691,29 +723,33 @@ class RMSEnv(AECEnv):
         self,
         idx,
         breakdown_events,                # [(start_time, end_time, buffer_index, visited), ...]
-        number_of_jobs_before_breakdown, # [(nb_jobs, start_breaktime), ...]
         number_of_modes,                 # nombre total de modes (0..number_of_modes-1)
         system_time,                     # borne max à afficher sur l'axe X
-        final_system_time_prevu          # nouveau paramètre pour la ligne en pointillés
+        final_system_time_prevu,        # ligne pointillée
+        plot_non_visited_breakdown=True  # nouveau paramètre
     ):
         from collections import defaultdict
         import matplotlib.pyplot as plt
         import os
 
-        # 1) On regroupe les pannes par mode
+        # Séparer les pannes visitées et non visitées
         breakdowns_by_mode = defaultdict(list)
-        breakdown_events = [t for t in breakdown_events if t[3]]  # visited=True
+        non_visited_by_mode = defaultdict(list)
 
         for i, (start_t, end_t, buf_idx, visited) in enumerate(breakdown_events):
-            nb_jobs, start_breaktime = number_of_jobs_before_breakdown[i]
-            breakdowns_by_mode[buf_idx].append((start_t, end_t, nb_jobs))
+            if visited:
+                breakdowns_by_mode[buf_idx].append((start_t, end_t))
+            elif plot_non_visited_breakdown:
+                non_visited_by_mode[buf_idx].append((start_t, end_t))
 
+        # Tri des pannes par mode
         for m in breakdowns_by_mode:
-            breakdowns_by_mode[m].sort(key=lambda x: x[0])  # tri par start_time
+            breakdowns_by_mode[m].sort(key=lambda x: x[0])
+        for m in non_visited_by_mode:
+            non_visited_by_mode[m].sort(key=lambda x: x[0])
 
-        # 2) Création figure
+        # Création figure
         fig, ax = plt.subplots(figsize=(9, 5))
-
         colors = [
             'tab:red', 'tab:blue', 'tab:green', 'tab:purple',
             'tab:orange', 'tab:cyan', 'tab:olive', 'tab:pink',
@@ -723,24 +759,23 @@ class RMSEnv(AECEnv):
         for mode in range(number_of_modes):
             color = colors[mode % len(colors)]
 
+            # Tracer les breakdowns visited
             if mode in breakdowns_by_mode:
-                breakdown_list = breakdowns_by_mode[mode]
-                previous_end = 0.0
+                for (start_t, end_t) in breakdowns_by_mode[mode]:
+                    # Ligne horizontale
+                    ax.plot([start_t, end_t], [mode, mode], lw=6, color=color)
+                    # Barres verticales aux extrémités
+                    ax.plot([start_t, start_t], [mode - 0.3, mode + 0.3], lw=1.5, color='black')
+                    ax.plot([end_t, end_t], [mode - 0.3, mode + 0.3], lw=1.5, color='black')
 
-                for (start_t, end_t, nb_jobs_avant_panne) in breakdown_list:
-                    # Tracer la panne en horizontal
-                    ax.plot(
-                        [start_t, end_t],
-                        [mode, mode],
-                        lw=6, color=color
-                    )
+            # Tracer les breakdowns non visited
+            if plot_non_visited_breakdown and mode in non_visited_by_mode:
+                for (start_t, end_t) in non_visited_by_mode[mode]:
+                    ax.plot([start_t, end_t], [mode, mode], lw=6, color='lightgray')
+                    ax.plot([start_t, start_t], [mode - 0.3, mode + 0.3], lw=1, color='darkgray', linestyle='--')
+                    ax.plot([end_t, end_t], [mode - 0.3, mode + 0.3], lw=1, color='darkgray', linestyle='--')
 
-                    previous_end = end_t
-            else:
-                # Pas de panne
-                ax.plot([], [], lw=6, color=color, label=f"Mode {mode} (no breakdown)")
-
-        # 3) Bornes axes
+        # Bornes axes
         ax.set_xlim(0, system_time)
         ax.set_ylim(-0.5, number_of_modes - 0.5)
 
@@ -748,13 +783,15 @@ class RMSEnv(AECEnv):
         ax.set_ylabel("Mode (Buffer Index)")
         ax.set_title("Breakdown Periods - All Modes")
 
-        # Grille et ligne pointillée pour final_system_time_prevu / 2
+        # Grille et ligne pointillée
         ax.grid(axis='x', linestyle='--', alpha=0.7)
         ax.axvline(final_system_time_prevu / 2, color='black', linestyle='--', linewidth=1.5, label='Prevu / 2')
 
-        # Ajouter system_time et final_system_time_prevu dans la légende
+        # Infos légende
         ax.plot([], [], ' ', label=f"System Time = {system_time}")
         ax.plot([], [], ' ', label=f"Final Prevu = {final_system_time_prevu}")
+        if plot_non_visited_breakdown:
+            ax.plot([], [], lw=6, color='lightgray', linestyle='--', label='Non visited breakdown')
 
         # Légende sans doublons
         handles, labels = ax.get_legend_handles_labels()
@@ -762,10 +799,11 @@ class RMSEnv(AECEnv):
         ax.legend(dict_label_handle.values(), dict_label_handle.keys(), loc='best')
 
         # Sauvegarde
-        output_dir = "breakdowns_events_with_second_half_time"
+        output_dir = "breakdowns_events_in_first_half_time_4_events_per_mode"
         os.makedirs(output_dir, exist_ok=True)
         fig.savefig(os.path.join(output_dir, f"break_down_events_{idx}.png"), bbox_inches="tight")
         plt.close(fig)
+
 
     def get_panne_for_mode(self, pannes_list, mode):
         """
@@ -775,45 +813,53 @@ class RMSEnv(AECEnv):
         return next((t for t in pannes_list if t[2] == mode), None)
 
 
-    def panne_par_mode_600(self, X, final_system_time_prevu, delay_percentage=10, delta_percentage=5,
-                       fraction=4, seed=None, n_breakdowns_per_mode=1):
+    def panne_par_mode_600(self, X, final_system_time_prevu, delay_percentage=10, delta=5,
+                        fraction=4, seed=None, n_breakdowns_per_mode=1):
         """
-        Génère des pannes pour chaque mode (n_breakdowns_per_mode pannes/mode), sans chevauchement complet de tous les modes.
-        Rejette toute configuration où tous les modes sont en panne en même temps, même brièvement.
+        Génère des pannes pour chaque mode sans chevauchement intra-mode,
+        sans que tous les modes soient en panne en même temps,
+        et avec un espace minimal de 100 unités de temps entre les pannes d’un même mode (si >1 panne/mode).
         """
-
         import numpy as np
         rng = np.random.default_rng(seed)
         attempt_count = 0
-
-        final_system_time_prevu = final_system_time_prevu / 2
         total_breakdowns = X * n_breakdowns_per_mode
 
         while True:
             attempt_count += 1
-
-            # Generate start and duration
-            starts = rng.uniform(final_system_time_prevu / fraction, final_system_time_prevu, size=total_breakdowns)
-            durations = rng.uniform(
-                delay_percentage * final_system_time_prevu / 100 - delta_percentage,
-                delay_percentage * final_system_time_prevu / 100 + delta_percentage,
-                size=total_breakdowns
-            )
-            ends = starts + durations
-
-            # Assign modes: e.g., if 2 breakdowns per mode
+            breakdowns_by_mode = {mode: [] for mode in range(X)}
             breakdowns = []
-            for i in range(total_breakdowns):
-                mode = i % X
-                breakdowns.append((starts[i], ends[i], mode))
 
-            # Step: build an event timeline (sweep line)
+            for mode in range(X):
+                for _ in range(n_breakdowns_per_mode):
+                    for _ in range(100):  # Try up to 100 times to find a non-overlapping, well-spaced interval
+                        start = rng.uniform(final_system_time_prevu / fraction, final_system_time_prevu)
+                        duration = rng.uniform(
+                            delay_percentage * final_system_time_prevu / 100 - delta,
+                            delay_percentage * final_system_time_prevu / 100 + delta
+                        )
+                        end = start + duration
+
+                        # Check for overlap within same mode
+                        overlaps = any(not (end <= s or start >= e) for (s, e) in breakdowns_by_mode[mode])
+
+                        # Check for minimum spacing of 100 units (only if >1 breakdown/mode)
+                        spacing_violation = False
+                        if n_breakdowns_per_mode > 1:
+                            spacing_violation = any(abs(start - s) < 100 and abs(end - e) < 100
+                                                    for (s, e) in breakdowns_by_mode[mode])
+
+                        if not overlaps and not spacing_violation:
+                            breakdowns_by_mode[mode].append((start, end))
+                            breakdowns.append((start, end, mode))
+                            break
+
+            # Build event timeline and check for all-modes-down-at-same-time violation
             events = []
             for start, end, mode in breakdowns:
                 events.append((start, 'start', mode))
                 events.append((end, 'end', mode))
 
-            # Sort by time, with 'start' before 'end' if equal
             events.sort(key=lambda x: (x[0], 0 if x[1] == 'start' else 1))
 
             active_modes = set()
@@ -830,19 +876,14 @@ class RMSEnv(AECEnv):
                     break
 
             if not overlap_violation:
-                break  # ✅ valid: never all modes unavailable
+                break  # Valid configuration
 
         if attempt_count > 1:
-            print(f"generating non-available modes: retry count = {attempt_count}")
+            print(f"Retry count to avoid full overlap: {attempt_count}")
 
-        # Sort breakdowns by start time for consistency
         breakdowns.sort()
+        return [(float(start), float(end), int(mode), False) for (start, end, mode) in breakdowns]
 
-        # Return standard tuple format: (start_time, end_time, mode, False)
-        return [
-            (float(start), float(end), int(mode), False)
-            for (start, end, mode) in breakdowns
-        ]
 
     def compute_makespan_with_releases(self, proc_times: np.ndarray,
                                     releases: np.ndarray) -> float:

@@ -42,6 +42,7 @@ class CustomModelRCF(TorchModelV2, nn.Module):
         observation = input_dict["obs"]["observation"]
         action_mask = input_dict["obs"]["action_mask"]
 
+
         # Forward pass through the network
         x = F.relu(self.fc1(observation))
         x = F.relu(self.fc2(x))
@@ -72,6 +73,7 @@ class CustomModelSCD(TorchModelV2, nn.Module):
         self.value_branch = nn.Linear(model_config["fcnet_hiddens"][2], 1)
 
     def forward(self, input_dict, state, seq_lens):
+
         # Extract observation and action mask
         observation = input_dict["obs"]["observation"]
         action_mask = input_dict["obs"]["action_mask"]
@@ -123,6 +125,7 @@ def custom_log_creator(custom_path, custom_str):
     return logger_creator
 
 parser = argparse.ArgumentParser()
+# ENV RUNNERS (sampling)
 parser.add_argument(
     "--num-env-runners",
     type=int,
@@ -130,11 +133,55 @@ parser.add_argument(
     help="Number of environment runners to use for training."
 )
 parser.add_argument(
+    "--num-envs-per-env-runner",
+    type=int,
+    default=1,
+    help="Number of vectorized environments per environment runner."
+)
+parser.add_argument(
+    "--num-cpus-per-env-runner",
+    type=int,
+    default=1,
+    help="Number of CPUs to allocate per environment runner."
+)
+
+# LEARNERS (apprentissage/distributed training)
+parser.add_argument(
+    "--num-learners",
+    type=int,
+    default=1,
+    help="Number of learner workers (distributed training)."
+)
+parser.add_argument(
+    "--num-gpus-per-learner",
+    type=int,
+    default=1,
+    help="Number of GPUs to allocate per learner."
+)
+parser.add_argument(
+    "--num-cpus-per-learner",
+    type=int,
+    default=1,
+    help="Number of CPUs to allocate per learner."
+)
+
+# TRAINING BATCHES
+parser.add_argument(
+    "--train-batch-size",
+    type=int,
+    default=512,
+    help="Total train batch size."
+)
+
+# GAMMA
+parser.add_argument(
     "--gamma",
     type=float,
     default=0.98,
     help="Discount factor for the reward (gamma)."
 )
+
+# LR par policy
 parser.add_argument(
     "--learning-rate-rcf",
     type=float,
@@ -147,12 +194,8 @@ parser.add_argument(
     default=1e-6,
     help="Learning rate for the SCD policy."
 )
-parser.add_argument(
-    "--evaluation-num-env-runners",
-    type=int,
-    default=4,
-    help="Number of environment runners to use for evaluation."
-)
+
+# FCNET
 parser.add_argument(
     "--fcnet-hiddens",
     nargs='+',
@@ -161,13 +204,36 @@ parser.add_argument(
     help="List of hidden layer sizes for the fully connected network."
 )
 
+# EVALUATION
+parser.add_argument(
+    "--evaluation-interval",
+    type=int,
+    default=1,
+    help="How often to run evaluation (in training iterations)."
+)
+parser.add_argument(
+    "--evaluation-duration",
+    type=int,
+    default=24,
+    help="Number of episodes for each evaluation."
+)
+parser.add_argument(
+    "--evaluation-num-env-runners",
+    type=int,
+    default=1,
+    help="Number of environment runners to use for evaluation."
+)
+
+# PREFIX RESULTS
 parser.add_argument(
     "--prefix-results",
-    nargs='+',
     type=str,
-    default="training_results_with_breakdowns_in_the_second_half_with_modification_in_system_time",
-    help="List of hidden layer sizes for the fully connected network."
+    default="training_results_with_breakdowns_in_all_dataset",
+    help="Prefix for the results directory."
 )
+
+args = parser.parse_args()
+
 
 
 if __name__ == "__main__":
@@ -180,28 +246,28 @@ if __name__ == "__main__":
     def train_env_creator(args):
         return PettingZooEnv(
             RMS_env.env(
-                instances_data_path='instances/generated_train_instances.csv',
+                instances_data_path='new_instances/10_train_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e_metadata.csv',
                 setupTime=60,
-                job_list_path="instances/all_test_instances_generated.csv",
+                job_list_path="new_instances/10_train_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e.csv",
                 breakdown_on=True,
-                delay_percentage=5, 
+                delay_percentage=10, 
                 delta_percentage=2, 
-                fraction=2,
-                csv_file_name_of_final_system_time="final_system_times.csv",
+                fraction=20,
+                csv_file_name_of_final_system_time="final_system_times_40000.csv",
             )
         )
 
     def eval_env_creator(args):
         return PettingZooEnv(
             RMS_env.env(
-                instances_data_path='instances/All_test_Inst_pd_generated.csv',
+                instances_data_path='new_instances/5_test_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e_metadata.csv',
                 setupTime=60,
-                job_list_path="instances/all_test_instances_generated.csv",
+                job_list_path="new_instances/5_test_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e.csv",
                 breakdown_on=True,
-                delay_percentage=5, 
+                delay_percentage=10, 
                 delta_percentage=5, 
-                fraction=2,
-                csv_file_name_of_final_system_time="final_system_times.csv",
+                fraction=20,
+                csv_file_name_of_final_system_time="final_system_times_20000.csv",
             )
         )
 
@@ -226,81 +292,92 @@ if __name__ == "__main__":
     # Configure PPO algorithm
     config = (
         PPOConfig()
+        # ===== ENVIRONNEMENT PRINCIPAL TRAINING =====
         .environment("RMS_train", disable_env_checking=True)
-        .env_runners(num_env_runners=args.num_env_runners, num_gpus_per_env_runner=0,batch_mode="truncate_episodes")
+        .resources(num_gpus=1)
+        # ===== ACCÉLÉRATION DES ROLLLOUTS (SAMPLING) PAR MULTI-CPUS ET MULTI-ENVS =====
+        .env_runners(
+            num_env_runners=args.num_env_runners,                     # E.g., 8, 16, 32 (nombre de workers sampling, = CPUs dédiés sampling)
+            num_envs_per_env_runner=args.num_envs_per_env_runner,     # E.g., 4 ou 8 (vectorisation de l'environnement)
+            num_cpus_per_env_runner=args.num_cpus_per_env_runner,     # E.g., 1 ou 2 par runner
+            num_gpus_per_env_runner=0,                                # 0 sauf si l'env (gym) a besoin d'un GPU (rare)
+            batch_mode="truncate_episodes",    
+        )
+        # ===== ACCÉLÉRATION APPRENTISSAGE (LEARNER) PAR MULTI-GPUS =====
+        .learners(
+            num_learners=args.num_learners,                           # E.g., nombre de GPU à utiliser pour learner (1 à 4+)
+            num_gpus_per_learner=args.num_gpus_per_learner,           # Généralement 1 si modèle tient sur 1 GPU
+            num_cpus_per_learner=args.num_cpus_per_learner,           # E.g., 2 ou 4 si tu veux du préprocessing rapide
+            local_gpu_idx=0,                                          # Laisse à 0 si tu n’utilises qu’un seul learner/GPU par node
+        )
         .exploration(
             exploration_config={
-                "type": "StochasticSampling",  # default for PPO, but confirm it’s used
+                "type": "StochasticSampling",  # Default pour PPO
             }
         )
+        # ===== MULTI-AGENT CONFIG =====
         .multi_agent(
-        policies={
-            "RCF": (
-                None,
-                Dict(
-                {
-                "observation": Box(low=0.0, high=1.0, shape=(20,), dtype=np.float64),
-                "action_mask": Box(low=0, high=1, shape=(4,), dtype=np.int8)  # Action mask for RCF with 4 possible actions
-                }),
-                Discrete(4),
-                {
-                    "model": {
-                        "custom_model": "custom_model_rcf",  # Specify the custom model for RCF
+            policies={
+                "RCF": (
+                    None,
+                    Dict({
+                        "observation": Box(low=0.0, high=1.0, shape=(20,), dtype=np.float64),
+                        "action_mask": Box(low=0, high=1, shape=(4,), dtype=np.int8)
+                    }),
+                    Discrete(4),
+                    {
+                        "model": {
+                            "custom_model": "custom_model_rcf",
+                        },
+                        "lr": args.learning_rate_rcf,
                     },
-                    "lr": args.learning_rate_rcf
-                    # "lr_schedule": [
-                    #     [0,       args.learning_rate_rcf],         # up to step 0 ...
-                    #     [200000,  args.learning_rate_rcf / 10.0],  # after 200k steps ...
-                    #     [500000,  args.learning_rate_rcf / 100.0], # after 500k steps, etc.
-                    # ],
-                },
-            ),
-            "SCD": (
-                None,
-                Dict(
-                {
-                "observation":Box(low=0.0, high=1.0, shape=(31,), dtype=np.float64),
-                "action_mask": Box(low=0, high=1, shape=(8,), dtype=np.int8)  # Action mask for SCD with 8 possible actions
-
-                }),
-                Discrete(8),
-                {
-                    "model": {
-                        "custom_model": "custom_model_scd",  # Specify the custom model for SCD
+                ),
+                "SCD": (
+                    None,
+                    Dict({
+                        "observation": Box(low=0.0, high=1.0, shape=(31,), dtype=np.float64),
+                        "action_mask": Box(low=0, high=1, shape=(8,), dtype=np.int8)
+                    }),
+                    Discrete(8),
+                    {
+                        "model": {
+                            "custom_model": "custom_model_scd",
+                        },
+                        "lr": args.learning_rate_scd,
                     },
-                    "lr": args.learning_rate_scd
-                    # "lr_schedule": [
-                    #     [0,       args.learning_rate_scd],
-                    #     [200000,  args.learning_rate_scd / 10.0],
-                    #     [500000,  args.learning_rate_scd / 100.0],
-                    # ],
-                },
-
-            ),
-        },
+                ),
+            },
             policy_mapping_fn=lambda agent_id, *args, **kwargs: agent_to_policy_map(agent_id),
         )
+        # ===== CHOIX DU FRAMEWORK =====
         .framework("torch")
+        # ===== PRÉTRAITEMENT (RECOMMANDÉ POUR ACCÉLÉRATION ET STABILITÉ) =====
         .experimental(_disable_preprocessor_api=True)
+        # ===== PARAMÈTRES D’APPRENTISSAGE =====
         .training(
             gamma=args.gamma,
+            train_batch_size=args.train_batch_size,                  # E.g., 4096, 8192, 16384 (augmente avec + de ressources)
             model={
                 "fcnet_hiddens": args.fcnet_hiddens,
-            }
-        ).api_stack(enable_rl_module_and_learner=False, enable_env_runner_and_connector_v2=False)
-        .evaluation(
-            evaluation_interval=None,  # We will manually trigger evaluations
-            evaluation_duration=24,  # Run 24 episodes during evaluation
-            evaluation_duration_unit="episodes",
-            evaluation_parallel_to_training=False,  # Sequential evaluation
-            evaluation_config={
-                "env": "RMS_eval",  # Evaluation environment
-                "explore": False,  # Disable exploration during evaluation
             },
-            evaluation_num_env_runners=args.evaluation_num_env_runners  # Use a single worker for evaluation
         )
-        .callbacks(CustomMetricCallbacks)  # Register the custom callback
+        # ===== API STACK (pas de RL module avancé) =====
+        .api_stack(enable_rl_module_and_learner=False, enable_env_runner_and_connector_v2=False)
+        # ===== ÉVALUATION =====
+        .evaluation(
+            evaluation_interval=None,                   
+            evaluation_duration=args.evaluation_duration,                   # e.g., 24 épisodes par éval
+            evaluation_duration_unit="episodes",
+            evaluation_parallel_to_training=False,                          # Sequential evaluation, sinon True si tu veux le faire en parallèle (conseillé pour Compute Canada)
+            evaluation_config={
+                "env": "RMS_eval",
+                "explore": False,
+            },
+            evaluation_num_env_runners=args.evaluation_num_env_runners,     # E.g., 1 ou plus si tu veux évaluer + vite
+        )
+        .callbacks(CustomMetricCallbacks)
     )
+
 
     algo = config.build(logger_creator=custom_log_creator("ray_results", args.prefix_results))
     
@@ -336,7 +413,7 @@ if __name__ == "__main__":
 
         # Track completed episodes
         completed_episodes = 0
-        while completed_episodes < 161:
+        while completed_episodes < 40000:
             result = algo.train()
             completed_episodes += result["env_runners"]["episodes_this_iter"]
 
@@ -353,7 +430,7 @@ if __name__ == "__main__":
         env.reset()
         env = env.env
 
-        for _ in tqdm(range(240)):
+        for _ in tqdm(range(20000)):
             RCF_episode_reward = 0
             env.reset(seed=42)
             for agent in env.agent_iter():

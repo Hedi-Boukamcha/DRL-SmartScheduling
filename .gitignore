@@ -7,4 +7,5 @@
 /myenv
 RMSEnvironment/components/__pycache__/
 RMSEnvironment/env/__pycache__/
-output_modes_csv/
+new_instances/10_train_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e.csv
+new_instances/5_test_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e.csv
