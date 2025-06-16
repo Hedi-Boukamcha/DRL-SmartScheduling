@@ -18,16 +18,16 @@ class RMS:
         self.work_in_progress_jobs = work_in_progress_jobs
         self.finished_jobs = finished_jobs
 
-        self.global_minimums_RCF = {'ft1': 0, 'ft2': 0, 'ft3': 0, 'ft4': -4652.4904144356115, 'time_to_break': 1}
-        self.global_maximums_RCF = {'ft1': 53, 'ft2': 24.859244458579013, 'ft3': 4.999281469823316, 'ft4': 20234.954149259247, 'time_to_break': 999999}
+        self.global_minimums_RCF = {'ft1': 0, 'ft2': 0, 'ft3': 0, 'ft4': -4771.64496802094, 'time_to_break': 0.0008713550787433633}
+        self.global_maximums_RCF ={'ft1': 24, 'ft2': 32.613989871791965, 'ft3': 4.999967757724088, 'ft4': 9363.481503349823, 'time_to_break': 999999}
         # DataFrames to store the features for RCF and SCD
         self.rcf_features_df = pd.DataFrame(columns=['ft1', 'ft2', 'ft3', 'ft4'])
         self.scd_features_df = pd.DataFrame(columns=['ft1', 'ft2', 'ft3', 'ft4', 'ft5', 'ft6', 'ft7', 'ft8'])
 
-        self.global_minimums_SCD = {'ft1': 1, 'ft2': 0, 'ft3': 0.0002488086576107, 'ft4': -6613.652183726144, 'ft5': 240.94033293949056,
-                                      'ft6': 0.0, 'ft7': 6.0, 'ft8': -2857.285714285714, 'zero_count': 0, 'non_zero_count': 0}
-        self.global_maximums_SCD = {'ft1': 42, 'ft2': 4.999955861987497, 'ft3': 4.999955861987497, 'ft4': 18518.856078004363, 'ft5': 21559.53620069777, 
-                                        'ft6': 2771.0, 'ft7': 342.0, 'ft8': 1.0, 'zero_count': 1638, 'non_zero_count': 234}
+        self.global_minimums_SCD = {'ft1': 1, 'ft2': 0, 'ft3': 1.952087411605241e-05, 'ft4': -6974.756485199153, 'ft5': 176.00711207960052, 
+                                    'ft6': 0.0, 'ft7': 5.0, 'ft8': -2294.4285714285716, 'zero_count': 0, 'non_zero_count': 0}
+        self.global_maximums_SCD = {'ft1': 24, 'ft2': 4.9999873661037695, 'ft3': 4.9999873661037695, 'ft4': 9820.116081796354, 'ft5': 14245.935680974404, 
+                                    'ft6': 4740.0, 'ft7': 357.0, 'ft8': 1.0, 'zero_count': 529, 'non_zero_count': 180}
     # Function to apply Min-Max Scaling
     def min_max_scale_RCF(self, value, feature):
         min_val = self.global_minimums_RCF[feature]

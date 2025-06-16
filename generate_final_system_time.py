@@ -116,14 +116,14 @@ def agent_to_policy_map(agent_id):
 def eval_env_creator(args):
     return PettingZooEnv(
         RMS_env.env(
-                instances_data_path='new_instances/10_train_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e_metadata.csv',
+                instances_data_path='new_instances/2_extreme_test_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e_metadata.csv',
                 setupTime=60,
-                job_list_path="new_instances/10_train_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e.csv",
-                breakdown_on=True,
+                job_list_path="new_instances/2_extreme_test_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e.csv",
+                breakdown_on=False,
                 delay_percentage=10, 
                 delta_percentage=2, 
                 fraction=20,
-                csv_file_name_of_final_system_time="final_system_times_4000.csv",
+                csv_file_name_of_final_system_time="final_system_times_40000.csv",
         )
     )
 
@@ -137,7 +137,22 @@ ray.init()
 config = (
     PPOConfig()
     .environment("RMS_eval", disable_env_checking=True)
-    .env_runners(num_env_runners=2 ,batch_mode="truncate_episodes")
+    .resources(num_gpus=1)
+    # ===== ACCÉLÉRATION DES ROLLLOUTS (SAMPLING) PAR MULTI-CPUS ET MULTI-ENVS =====
+    .env_runners(
+            num_env_runners=2,                     # E.g., 8, 16, 32 (nombre de workers sampling, = CPUs dédiés sampling)
+            num_envs_per_env_runner=1,     # E.g., 4 ou 8 (vectorisation de l'environnement)
+            num_cpus_per_env_runner=1,     # E.g., 1 ou 2 par runner
+            num_gpus_per_env_runner=0,                                # 0 sauf si l'env (gym) a besoin d'un GPU (rare)
+            batch_mode="truncate_episodes",    
+    )
+        # ===== ACCÉLÉRATION APPRENTISSAGE (LEARNER) PAR MULTI-GPUS =====
+    .learners(
+            num_learners=1,                           # E.g., nombre de GPU à utiliser pour learner (1 à 4+)
+            num_gpus_per_learner=1,           # Généralement 1 si modèle tient sur 1 GPU
+            num_cpus_per_learner=1,           # E.g., 2 ou 4 si tu veux du préprocessing rapide
+            local_gpu_idx=0,                                          # Laisse à 0 si tu n’utilises qu’un seul learner/GPU par node
+    )
     .multi_agent(
     policies={
         "RCF": (
@@ -186,7 +201,7 @@ config = (
 )
 
 # Load the trained model from the checkpoint
-checkpoint_path = "checkpoints/job_time_horizon_n_m_with_new_state_nd_reward_15_delay_5_delta_3_fraction"  # Replace with the correct path to your checkpoint
+checkpoint_path = "checkpoints/training_results_with_breakdowns_in_all_dataset"  # Replace with the correct path to your checkpoint
 ppo_algo = config.build()
 ppo_algo.restore(checkpoint_path)
 
@@ -197,9 +212,9 @@ env_rl = eval_env_creator(None)
 env_rl = env_rl.env
 
 
-# list_final_system_time_per_instance = []
+list_final_system_time_per_instance = []
 
-for _ in tqdm(range(40000)):
+for _ in tqdm(range(3600), desc="Running inference episodes"):
     RCF_episode_reward = 0
     for agent in env_rl.agent_iter():
         observation, reward, termination, truncation, info= env_rl.last()
@@ -224,14 +239,14 @@ for _ in tqdm(range(40000)):
 
         env_rl.step(action)
     
-    # list_final_system_time_per_instance.append((env_rl.instance_id, env_rl.number_of_machines, env_rl.number_of_modes, env_rl.number_of_jobs, env_rl.lambda_arrival_rate , env_rl.nb_e, env_rl.nb_f ,env_rl.system_time))
+    list_final_system_time_per_instance.append((env_rl.instance_id, env_rl.number_of_machines, env_rl.number_of_modes, env_rl.number_of_jobs, env_rl.lambda_arrival_rate , env_rl.nb_e, env_rl.nb_f ,env_rl.system_time))
     env_rl.reset(seed=42)
 
 
 
 
-# # Exemple : list_final_system_time = [(1, 123.4), (2, 150.8), ...]
-# df = pd.DataFrame(list_final_system_time_per_instance, columns=['instance_id', 'number_of_machines', 'number_of_modes', 'number_of_jobs', 'lambda_arrival_rate', 'nb_e', 'nb_f', 'final_system_time'])
+# Exemple : list_final_system_time = [(1, 123.4), (2, 150.8), ...]
+df = pd.DataFrame(list_final_system_time_per_instance, columns=['instance_id', 'number_of_machines', 'number_of_modes', 'number_of_jobs', 'lambda_arrival_rate', 'nb_e', 'nb_f', 'final_system_time'])
 
-# # Enregistrer en CSV
-# df.to_csv('final_system_times_40000.csv', index=False)
+# Enregistrer en CSV
+df.to_csv('final_system_times_3600_extreme_instances.csv', index=False)

@@ -128,11 +128,11 @@ class RMSEnv(AECEnv):
         self.nb_e = instance_features['nb_e']
 
         if instance_features['nb_f'] != '-':
-            unavailability_type = 'nb_f'
-            unavailability_value = int(instance_features['nb_f'])
+            self.unavailability_type = 'nb_f'
+            self.unavailability_value = int(instance_features['nb_f'])
         else:
-            unavailability_type = 'nb_e'
-            unavailability_value = int(instance_features['nb_e'])
+            self.unavailability_type = 'nb_e'
+            self.unavailability_value = int(instance_features['nb_e'])
 
         self.executed_instances = self.executed_instances + 1
         self.total_tardiness_cost = 0
@@ -157,10 +157,10 @@ class RMSEnv(AECEnv):
 
         if self.breakdown_on:
             # 1) On définit des triggers
-            if unavailability_type == 'nb_f':
-                self.breakdown_events = self.panne_par_mode_600(self.number_of_modes, self.final_system_time/2, delay_percentage=10, delta=5, fraction=20, seed=None, n_breakdowns_per_mode=unavailability_value)
-            elif unavailability_type == 'nb_e':
-                self.breakdown_events = self.panne_par_mode_600(self.number_of_modes, self.final_system_time, delay_percentage=5, delta=5, fraction=2, seed=None, n_breakdowns_per_mode=unavailability_value)
+            if self.unavailability_type == 'nb_f':
+                self.breakdown_events = self.panne_par_mode_600(self.number_of_modes, self.final_system_time/2, delay_percentage=10, delta=5, fraction=20, seed=None, n_breakdowns_per_mode=self.unavailability_value)
+            elif self.unavailability_type == 'nb_e':
+                self.breakdown_events = self.panne_par_mode_600(self.number_of_modes, self.final_system_time, delay_percentage=5, delta=5, fraction=2, seed=None, n_breakdowns_per_mode=self.unavailability_value)
         else:
             self.breakdown_events = []
 
@@ -471,29 +471,43 @@ class RMSEnv(AECEnv):
 
         if all(len(buffer) == 0 for buffer in self.RMS.job_buffers.job_buffers):
             if (self.jobs_dataframe["arrived"] == 0).any():
-                print("not finished yet")
-            for i, name in enumerate(self.agents):
-                self.terminations[name] = True
-                # push the system time forward to the maximum completion time of all jobs in progress.
-                self.system_time = max([job.completion_times[-1] for job in self.RMS.work_in_progress_jobs]) if len(self.RMS.work_in_progress_jobs)>0 else self.system_time
-            
-                # update the WIP by removing jobs whose completion time of last machine less or equal than the system time, and move them to the finished jobs
-                # Step 1: Collect the jobs that need to be moved
-                jobs_to_move = []
-                for job in self.RMS.work_in_progress_jobs:
-                    if job.completion_times[-1] <= self.system_time:
-                        jobs_to_move.append(job)
-                # Step 2: Remove those jobs from work_in_progress_jobs and add to finished_jobs
-                for job in jobs_to_move:
-                    self.RMS.work_in_progress_jobs.remove(job)
-                    self.RMS.finished_jobs.append(job)
+                # Sélectionner les 10 premiers jobs non encore arrivés
+                new_jobs = self.jobs_dataframe[
+                    self.jobs_dataframe['arrived'] == 0
+                ].sort_values(by='arrival time').head(10)
 
-                assert len(self.RMS.work_in_progress_jobs) == 0
+                # Marquer ces jobs comme arrivés
+                self.jobs_dataframe.loc[new_jobs.index, 'arrived'] = 1
+                # Iterate through new_jobs using iterrows()
+                for index, row in new_jobs.iterrows():
+                    self.RMS.job_buffers.job_buffers[int(row["X"])].append(Job(id=float(row["j"]), arrivingTime=float(row['arrival time']), 
+                                                                            dueDate=float(row['due date']),unitTardinessPenalty=float(row['unit tardiness penalty']),
+                                                                            mode=int(row['X']), operationTimes=[float(row[f'tij_M{i+1}']) for i in range(self.number_of_machines)],
+                                                                            completion_times= [None for _ in range(self.number_of_machines)]))
+                # Mettre à jour system_time avec le temps d'arrivée du 10e job sélectionné
+                if not new_jobs.empty:
+                    self.system_time = new_jobs['arrival time'].max()
+                self.agent_selection = 'RCF'
+                print("avancer le temps pour les jobs non arrivés")
+            else:
+                for i, name in enumerate(self.agents):
+                    self.terminations[name] = True
+                    # push the system time forward to the maximum completion time of all jobs in progress.
+                    self.system_time = max([job.completion_times[-1] for job in self.RMS.work_in_progress_jobs]) if len(self.RMS.work_in_progress_jobs)>0 else self.system_time
+                
+                    # update the WIP by removing jobs whose completion time of last machine less or equal than the system time, and move them to the finished jobs
+                    # Step 1: Collect the jobs that need to be moved
+                    jobs_to_move = []
+                    for job in self.RMS.work_in_progress_jobs:
+                        if job.completion_times[-1] <= self.system_time:
+                            jobs_to_move.append(job)
+                    # Step 2: Remove those jobs from work_in_progress_jobs and add to finished_jobs
+                    for job in jobs_to_move:
+                        self.RMS.work_in_progress_jobs.remove(job)
+                        self.RMS.finished_jobs.append(job)
 
-                # if True:
-                #     self.RMS.save_features()
-            if True:
-                self.RMS.save_features()
+                    assert len(self.RMS.work_in_progress_jobs) == 0
+
             if self.breakdown_on:
                 self.MAX_TIME_HORIZON = self.system_time
                 self.plot_breakdowns_events_all_modes_with_counts(self.executed_instances,
@@ -877,9 +891,6 @@ class RMSEnv(AECEnv):
 
             if not overlap_violation:
                 break  # Valid configuration
-
-        if attempt_count > 1:
-            print(f"Retry count to avoid full overlap: {attempt_count}")
 
         breakdowns.sort()
         return [(float(start), float(end), int(mode), False) for (start, end, mode) in breakdowns]

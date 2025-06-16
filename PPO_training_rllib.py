@@ -246,9 +246,9 @@ if __name__ == "__main__":
     def train_env_creator(args):
         return PettingZooEnv(
             RMS_env.env(
-                instances_data_path='new_instances/10_train_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e_metadata.csv',
+                instances_data_path='new_instances/3_train_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e_metadata.csv',
                 setupTime=60,
-                job_list_path="new_instances/10_train_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e.csv",
+                job_list_path="new_instances/3_train_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e.csv",
                 breakdown_on=True,
                 delay_percentage=10, 
                 delta_percentage=2, 
@@ -260,9 +260,9 @@ if __name__ == "__main__":
     def eval_env_creator(args):
         return PettingZooEnv(
             RMS_env.env(
-                instances_data_path='new_instances/5_test_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e_metadata.csv',
+                instances_data_path='new_instances/1_test_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e_metadata.csv',
                 setupTime=60,
-                job_list_path="new_instances/5_test_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e.csv",
+                job_list_path="new_instances/1_test_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e.csv",
                 breakdown_on=True,
                 delay_percentage=10, 
                 delta_percentage=5, 
@@ -398,7 +398,7 @@ if __name__ == "__main__":
     best_total_tardiness_cost = float("inf")  # Start with infinity (no best value yet)
 
     # Training loop with entropy coefficient scheduling
-    for epoch in tqdm(range(num_epochs)):
+    for epoch in tqdm(range(num_epochs), desc="Training Progress (epochs)"):
         # Compute the entropy coefficient based on the epoch
         if epoch < epochs_for_decay:
             # Linear decay of entropy coefficient
@@ -410,12 +410,21 @@ if __name__ == "__main__":
         # Update the algorithm with the new entropy coefficient
         algo.config["entropy_coeff"] = entropy_coeff
 
+        from tqdm import tqdm
 
-        # Track completed episodes
         completed_episodes = 0
-        while completed_episodes < 40000:
+        target_episodes = 12000
+
+        # Initialize tqdm progress bar
+        pbar = tqdm(total=target_episodes, desc="Training Progress (episodes)")
+
+        while completed_episodes < target_episodes:
             result = algo.train()
-            completed_episodes += result["env_runners"]["episodes_this_iter"]
+            episodes_this_iter = result["env_runners"]["episodes_this_iter"]
+            completed_episodes += episodes_this_iter
+            pbar.update(episodes_this_iter)
+
+        pbar.close()
 
 
         # Run evaluation
@@ -430,7 +439,7 @@ if __name__ == "__main__":
         env.reset()
         env = env.env
 
-        for _ in tqdm(range(20000)):
+        for _ in tqdm(range(4000), desc="Testing Progress (episodes)"):
             RCF_episode_reward = 0
             env.reset(seed=42)
             for agent in env.agent_iter():

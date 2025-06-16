@@ -36,19 +36,19 @@ results = []
 # Iterate over all combinations of RCF and SCD rules
 for rcf_rule, scd_rule in tqdm(rule_combinations, desc="Evaluating rule combinations"):
     # Initialize environment
-    env = RMS_env.env(                
-                instances_data_path='instances/generated_train_instances.csv',
+    env = RMS_env.env(
+                instances_data_path='new_instances/2_extreme_test_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e_metadata.csv',
                 setupTime=60,
-                job_list_path="instances/all_test_instances_generated.csv",
+                job_list_path="new_instances/2_extreme_test_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e.csv",
                 breakdown_on=True,
                 delay_percentage=10, 
                 delta_percentage=5, 
                 fraction=20,
-                csv_file_name_of_final_system_time="final_system_times.csv",)
-    
+                csv_file_name_of_final_system_time="final_system_times_3600_extreme_instances.csv",
+            )
     total_tardiness_cost = []
     # Run evaluation for 24 episodes
-    for _ in tqdm(range(240)):
+    for _ in tqdm(range(3600)):
         env.reset(seed=42)
         for agent in env.agent_iter():
             observation, reward, termination, truncation, info = env.last()
@@ -85,7 +85,7 @@ for rcf_rule, scd_rule in tqdm(rule_combinations, desc="Evaluating rule combinat
     })
 
 # Write the results to a CSV file for reporting
-output_csv_path = "comparison/rules_based_with_breakdowns_in_fisrt_half_with_modification_in_system_time.csv"
+output_csv_path = "comparison/rules_based_for_2_extereme_test_dataset.csv"
 with open(output_csv_path, mode='w', newline='') as csv_file:
     fieldnames = ["RCF_rule", "SCD_rule", "Average_Tardiness_Cost"]
     writer = csv.DictWriter(csv_file, fieldnames=fieldnames)

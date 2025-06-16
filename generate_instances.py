@@ -4,16 +4,25 @@ import pandas as pd
 from tqdm import tqdm
 
 # Parameter settings for production configurations
+# NUM_JOBS = [50, 80, 100, 120, 150]
+# NUM_MACHINES = [3, 4, 6, 8]
+# NUM_MODES = [3, 4, 6, 8]
+# P_INIT = 0.1  # Proportion of initial jobs
+# ARRIVAL_RATES = [25, 35, 45, 60, 100]  # New list of arrival rates to iterate over
+# # AVG_ARRIVAL_RATE = 25  # Average arrival time between successive jobs
+# PROCESSING_TIME_RANGE = (1, 50)  # Processing time of a job on a machine
+# SETUP_TIME = 60  # Setup time for reconfiguration
+# UNIT_TARDINESS_COST_RANGE = (0, 5)
+
 NUM_JOBS = [50, 80, 100, 120, 150]
-NUM_MACHINES = [3, 4, 6, 8]
-NUM_MODES = [3, 4, 6, 8]
+NUM_MACHINES = [2, 10, 20]
+NUM_MODES = [2, 10, 20]
 P_INIT = 0.1  # Proportion of initial jobs
-ARRIVAL_RATES = [25, 35, 45, 60, 100]  # New list of arrival rates to iterate over
+ARRIVAL_RATES = [10, 150, 200, 300]  # New list of arrival rates to iterate over
 # AVG_ARRIVAL_RATE = 25  # Average arrival time between successive jobs
 PROCESSING_TIME_RANGE = (1, 50)  # Processing time of a job on a machine
 SETUP_TIME = 60  # Setup time for reconfiguration
 UNIT_TARDINESS_COST_RANGE = (0, 5)
-
 
 def generate_instances(num_instances, filename):
     instances = []
@@ -131,7 +140,7 @@ def generate_instances(num_instances, filename):
 
 
 # Génération des instances d'entraînement
-train_metadata, train_instances = generate_instances(10, "new_instances/10_train_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e")
+# train_metadata, train_instances = generate_instances(10, "new_instances/10_train_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e")
 
 # Génération des instances de test
-test_metadata, test_instances = generate_instances(5, "new_instances/5_test_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e")
+test_metadata, test_instances = generate_instances(2, "new_instances/2_extreme_test_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e")
