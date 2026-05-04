@@ -1,0 +1,24 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(awk '{print $NF}')",
+      "Bash(wc -l /home/wael/myprojects/RMSWithRL/RMSEnvironment/env/*.py)",
+      "Bash(mv RCF_features/* features/RCF/base/)",
+      "Bash(mv RCF_features_for_generated_data/* features/RCF/generated/)",
+      "Bash(mv RCF_features_for_generated_data_add_mode_status_feature/* features/RCF/with_mode_status/)",
+      "Bash(mv RCF_features_for_generated_data_add_time_to_break_feature/* features/RCF/with_time_to_break/)",
+      "Bash(find RCF_features_for_generated_data_add_time_to_break_feature -maxdepth 1 -type f -exec mv {} features/RCF/with_time_to_break/ \\\\;)",
+      "Bash(find SCD_features -maxdepth 1 -type f -exec mv {} features/SCD/base/ \\\\;)",
+      "Bash(find SCD_features_for_generated_data -maxdepth 1 -type f -exec mv {} features/SCD/generated/ \\\\;)",
+      "Bash(sudo -n true)",
+      "Bash(awk '{print $3}')",
+      "Bash(ls results/ppo/*.csv)",
+      "Bash(ls -d */)",
+      "Bash(xargs sed *)",
+      "Bash(python3 -c ' *)",
+      "Bash(pdflatex -interaction=nonstopmode rms_env_report.tex)",
+      "Bash(apt list *)",
+      "Bash(dpkg -l)"
+    ]
+  }
+}

@@ -1,0 +1,607 @@
+\documentclass[12pt,a4paper]{article}
+
+% ─── Packages ─────────────────────────────────────────────────────────────────
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{geometry}
+\geometry{margin=2.5cm}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{float}
+
+% ─── TikZ ─────────────────────────────────────────────────────────────────────
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit, backgrounds,
+                decorations.pathreplacing, calc, shadows, patterns}
+
+% ─── Couleurs personnalisées ──────────────────────────────────────────────────
+\definecolor{rcfblue}{RGB}{31,119,180}
+\definecolor{scdorange}{RGB}{255,127,14}
+\definecolor{envgreen}{RGB}{44,160,44}
+\definecolor{greybox}{RGB}{240,240,240}
+\definecolor{darkgrey}{RGB}{80,80,80}
+\definecolor{rewardred}{RGB}{214,39,40}
+\definecolor{breakpurple}{RGB}{148,103,189}
+
+% ─── En-tête / Pied ───────────────────────────────────────────────────────────
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{\small RMSWithRL -- Rapport Technique}
+\lhead{\small \today}
+\cfoot{\thepage}
+
+\hypersetup{colorlinks=true, linkcolor=rcfblue, urlcolor=rcfblue}
+
+% ══════════════════════════════════════════════════════════════════════════════
+\begin{document}
+
+\begin{titlepage}
+    \centering
+    \vspace*{2cm}
+    {\Huge\bfseries Environnement RMS Multi-Agent\\[0.4em]
+     \large Rapport Technique Détaillé\par}
+    \vspace{1cm}
+    \rule{0.8\linewidth}{0.5pt}\\[0.5cm]
+    {\large\itshape RMSWithRL -- Deep Reinforcement Learning\\
+    pour l'Ordonnancement dans les Systèmes de Fabrication Reconfigurables\par}
+    \vspace{1cm}
+    \rule{0.8\linewidth}{0.5pt}\\[1cm]
+    {\large \today}
+    \vfill
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Vue d'ensemble du projet}
+
+\subsection{Contexte}
+
+Un \textbf{Système de Fabrication Reconfigurable} (RMS) est un atelier de production composé de $m$ machines en série (\emph{flow-shop}) pouvant opérer dans $X$ \textbf{modes de production} différents. Chaque mode correspond à une configuration machine adaptée à un type de jobs précis. Les jobs arrivent de façon stochastique (processus de Poisson) et doivent être ordonnancés avant leur date d'échéance (\emph{due date}) pour minimiser les pénalités de retard (\emph{tardiness cost}).
+
+Le problème comporte deux niveaux de décision imbriqués :
+\begin{enumerate}
+    \item \textbf{Reconfiguration} (\emph{RCF}) : choisir \emph{vers quel mode} passer à chaque changement de configuration.
+    \item \textbf{Ordonnancement} (\emph{SCD}) : choisir \emph{quel job} traiter en priorité dans le mode courant.
+\end{enumerate}
+
+Ces deux décisions sont modélisées comme deux agents distincts dans un environnement multi-agent de type \textbf{AEC (Agent-Environment Cycle)} via PettingZoo.
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Architecture des composants}
+
+\subsection{Diagramme des composants}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  box/.style={rectangle, rounded corners=4pt, draw=#1, fill=#1!10,
+              text width=3.2cm, align=center, minimum height=1.0cm,
+              font=\small\bfseries, drop shadow},
+  subbox/.style={rectangle, rounded corners=3pt, draw=#1!70, fill=#1!5,
+                 text width=2.8cm, align=center, minimum height=0.7cm,
+                 font=\footnotesize},
+  arr/.style={-Stealth, thick, #1},
+  grpbg/.style={rectangle, rounded corners=6pt, draw=#1!50, fill=#1!5,
+                inner sep=8pt}
+]
+
+% ── Couche RMSEnv ──
+\node[box=envgreen] (env) at (0,0) {RMSEnv\\(AECEnv)};
+
+% ── Agents ──
+\node[box=rcfblue, right=3.5cm of env, yshift=1.5cm] (rcf) {Agent RCF\\4 actions};
+\node[box=scdorange, right=3.5cm of env, yshift=-1.5cm] (scd) {Agent SCD\\8 actions};
+
+% ── RMS Core ──
+\node[box=darkgrey, below=2.2cm of env] (rms) {RMS\\(Core)};
+
+% ── Sous-composants de RMS ──
+\node[subbox=rcfblue, below left=1.2cm and 0.5cm of rms] (jb) {JobBuffers\\$X$ buffers};
+\node[subbox=envgreen, below=1.2cm of rms] (dl) {DeviceLayer\\$m$ machines};
+\node[subbox=scdorange, below right=1.2cm and 0.5cm of rms] (jobs) {Job\\(entités)};
+
+% ── Flèches agents ↔ env ──
+\draw[arr=rcfblue] (env.east) -- ++(0.5,0) |- (rcf.west)
+    node[midway, above, font=\tiny, rcfblue] {obs (20)};
+\draw[arr=rcfblue!50] (rcf.west) -- ++(-0.5,0) |- (env.east)
+    node[midway, below, font=\tiny, rcfblue!80] {action (0-3)};
+
+\draw[arr=scdorange] (env.east) -- ++(0.5,0) |- (scd.west)
+    node[midway, below, font=\tiny, scdorange] {obs (31)};
+\draw[arr=scdorange!50] (scd.west) -- ++(-0.5,0) |- (env.east)
+    node[midway, above, font=\tiny, scdorange!80] {action (0-7)};
+
+% ── Env ↔ RMS ──
+\draw[arr=darkgrey] (env) -- (rms) node[midway, right, font=\tiny] {délègue};
+
+% ── RMS ↔ sous-composants ──
+\draw[arr=rcfblue!60] (rms) -- (jb);
+\draw[arr=envgreen!60] (rms) -- (dl);
+\draw[arr=scdorange!60] (rms) -- (jobs);
+
+% ── Fond du groupe RMS ──
+\begin{pgfonlayer}{background}
+  \node[grpbg=darkgrey, fit=(rms)(jb)(dl)(jobs)] {};
+\end{pgfonlayer}
+
+\end{tikzpicture}
+\caption{Architecture globale de l'environnement \texttt{RMSEnv}. Les deux agents (RCF en bleu, SCD en orange) interagissent via le cycle AEC. Le composant \texttt{RMS} encapsule les buffers de jobs, la couche des machines et les entités Job.}
+\label{fig:architecture}
+\end{figure}
+
+\subsection{Description des composants}
+
+\begin{table}[H]
+\centering
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{@{}llp{7cm}@{}}
+\toprule
+\textbf{Composant} & \textbf{Fichier} & \textbf{Rôle} \\
+\midrule
+\texttt{RMSEnv}    & \texttt{env/RMS\_env.py}           & Environnement principal (AECEnv PettingZoo). Orchestre les agents, le temps système, les pannes et le calcul des récompenses. \\
+\texttt{RMS}       & \texttt{components/RMS.py}         & Noyau du système : génère les décisions de reconfiguration et d'ordonnancement, calcule les temps de complétion et les observations. \\
+\texttt{Job}       & \texttt{components/Job.py}         & Représente un job avec son heure d'arrivée, sa date d'échéance, sa pénalité unitaire et ses temps opératoires. \\
+\texttt{Machine}   & \texttt{components/Machine.py}     & Machine avec son statut, son mode courant et son temps de disponibilité. \\
+\texttt{DeviceLayer} & \texttt{components/deviceLayer.py} & Ensemble de $m$ machines formant le poste de travail (flow-shop). \\
+\texttt{JobBuffers}  & \texttt{components/jobBuffers.py}  & $X$ files d'attente (une par mode). Les jobs sont routés vers le buffer correspondant à leur mode requis. \\
+\bottomrule
+\end{tabular}
+\caption{Composants de l'environnement et leurs rôles.}
+\end{table}
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Cycle d'exécution d'un épisode}
+
+\subsection{Diagramme de flux}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  startstop/.style={ellipse, draw=darkgrey, fill=greybox, text width=2.5cm,
+                    align=center, font=\small\bfseries},
+  process/.style={rectangle, rounded corners=3pt, draw=#1, fill=#1!15,
+                  text width=3.8cm, align=center, minimum height=0.8cm,
+                  font=\small},
+  decision/.style={diamond, draw=#1, fill=#1!10, text width=2.2cm,
+                   align=center, font=\footnotesize, aspect=2.5,
+                   inner sep=1pt},
+  arr/.style={-Stealth, thick},
+  lbl/.style={font=\footnotesize, midway}
+]
+
+\node[startstop] (start) {reset()\\Nouvelle instance};
+
+\node[process=rcfblue, below=0.7cm of start] (init)
+    {Chargement des données\\(jobs, machines, modes)\\Génération des pannes};
+
+\node[process=rcfblue, below=0.7cm of init] (rcf1)
+    {\textbf{[RCF]} Choix du\\mode initial (action 0-3)};
+
+\node[process=darkgrey, below=0.7cm of rcf1] (setup)
+    {system\_time $\leftarrow$ setupTime\\Configuration des machines};
+
+\node[process=scdorange, below=0.7cm of setup] (scd)
+    {\textbf{[SCD]} Sélection du job\\(action 0-7)\\Calcul temps de complétion};
+
+\node[decision=scdorange, below=0.7cm of scd, xshift=0cm] (recjudge)
+    {Reconfigurer ?\\(reconfiguration\_judgment)};
+
+\node[process=rcfblue, right=2.5cm of recjudge] (rcf2)
+    {\textbf{[RCF]} Choix du\\nouveau mode};
+
+\node[decision=darkgrey, below=1.2cm of recjudge] (done)
+    {Tous les\\jobs traités ?};
+
+\node[startstop, below=0.7cm of done] (end)
+    {Fin de l'épisode\\(termination)};
+
+% Flèches
+\draw[arr] (start)    -- (init);
+\draw[arr] (init)     -- (rcf1);
+\draw[arr] (rcf1)     -- (setup);
+\draw[arr] (setup)    -- (scd);
+\draw[arr] (scd)      -- (recjudge);
+\draw[arr] (recjudge) -- node[lbl, right] {Oui} (rcf2);
+\draw[arr] (rcf2)     |- ($(scd.east)+(0.5,0)$) -- (scd.east);
+\draw[arr] (recjudge) -- node[lbl, left] {Non} (done);
+\draw[arr] (done)     -- node[lbl, right] {Oui} (end);
+\draw[arr] (done.west) -- ++(-1.5,0) |- node[lbl, left, xshift=-0.3cm] {Non} (scd.west);
+
+\end{tikzpicture}
+\caption{Cycle d'exécution d'un épisode. L'agent RCF choisit d'abord le mode initial, puis SCD sélectionne les jobs un par un. Après chaque job, le critère de reconfiguration est évalué.}
+\label{fig:cycle}
+\end{figure}
+
+\subsection{Critère de reconfiguration}
+
+La fonction \texttt{reconfiguration\_judgment()} déclenche un changement de mode si \textbf{l'une} des conditions suivantes est remplie :
+
+\begin{enumerate}[label=\textbf{C\arabic*.}]
+    \item Le buffer du mode courant est \textbf{vide}.
+    \item Le buffer courant est en \textbf{panne} (breakdown actif).
+    \item Il ne reste \textbf{aucun job en retard} dans le buffer courant.
+    \item Le nombre de jobs traités $\geq n_{jud}$ \textbf{ET} l'urgence du buffer courant $\psi_{\text{cur}}$ est inférieure ou égale au 70\textsuperscript{e} percentile des urgences de tous les buffers :
+    \[
+        n_{jud} = \max\!\left(n_{prc},\; \left\lfloor\frac{n}{X \cdot n_{rm}}\right\rceil\right), \qquad
+        \psi_k = \frac{\sum_{j \in B_k,\; d_j < t} w_j}{|B_k|}
+    \]
+    avec $n_{prc}=3$, $n_{rm}=3$, $n$ le nombre total de jobs et $X$ le nombre de modes.
+\end{enumerate}
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Espaces d'observation}
+
+\subsection{Observation de l'agent RCF (dimension 20)}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  feat/.style={rectangle, draw=rcfblue!70, fill=rcfblue!10,
+               minimum width=1.1cm, minimum height=0.9cm, font=\scriptsize\bfseries},
+  grp/.style={rectangle, rounded corners=3pt, draw=#1!60, fill=#1!5,
+              inner sep=5pt},
+  lbl/.style={font=\footnotesize, align=center}
+]
+
+% Grille 4 features × 4 statistiques
+\foreach \fi [count=\col] in {ft1,ft2,ft3,ft4,ttb} {
+  \foreach \st [count=\row] in {max,min,mean,std} {
+    \node[feat] at ({(\col-1)*1.3}, {-(\row-1)*1.1}) {\fi\\\st};
+  }
+}
+
+% Étiquettes colonnes
+\foreach \lbl/\col in {$ft_1$: nb jobs/1, $ft_2$: coût tardif/2, $ft_3$: coût moy./3, $ft_4$: slack moy./4, ttb: time\_to\_break/5} {
+    \node[lbl, rcfblue, above] at ({(\col-1)*1.3}, 0.5) {\lbl};
+}
+
+% Étiquettes lignes
+\foreach \lbl/\row in {max/1, min/2, mean/3, std/4} {
+    \node[lbl, darkgrey, left] at (-0.8, {-(\row-1)*1.1}) {\lbl};
+}
+
+% Fond par groupe de feature
+\begin{pgfonlayer}{background}
+  \foreach \col in {1,2,3,4} {
+    \node[grp=rcfblue, fit={($({\col*1.3-1.3}-0.55, 0.45)$)($({\col*1.3-1.3}+0.55,-3.75)$)}] {};
+  }
+  \node[grp=breakpurple, fit={($(5*1.3-1.3-0.55, 0.45)$)($(5*1.3-1.3+0.55,-3.75)$)}] {};
+\end{pgfonlayer}
+
+% Taille totale
+\node[font=\small\bfseries, darkgrey] at (3.2, -4.5)
+    {Vecteur d'observation RCF : \textbf{4 $\times$ 4 + 4 = 20 dimensions}};
+\end{tikzpicture}
+\caption{Structure de l'observation RCF. Pour chaque feature $ft_k$ (calculée sur l'ensemble des $X$ buffers), on agrège 4 statistiques (max, min, mean, std) après normalisation min-max. Les 4 dernières dimensions encodent le temps avant la prochaine panne par buffer.}
+\label{fig:obs_rcf}
+\end{figure}
+
+\subsubsection{Définition des features RCF}
+
+\begin{table}[H]
+\centering
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{@{}clp{7.5cm}@{}}
+\toprule
+\textbf{Feature} & \textbf{Calcul (par buffer $k$)} & \textbf{Signification} \\
+\midrule
+$ft_1^k$ & $|B_k|$ & Nombre de jobs dans le buffer $k$ \\
+$ft_2^k$ & $\sum_{j \in B_k,\; t > d_j} w_j$ & Coût de tardivité total courant du buffer $k$ \\
+$ft_3^k$ & $ft_2^k / |B_k|$ & Coût de tardivité moyen (urgence buffer $k$) \\
+$ft_4^k$ & $\frac{1}{|B_k|}\sum_{j \in B_k}(d_j - p_j^{tot} - t)$ & Slack moyen (marge temporelle) du buffer $k$ \\
+$ttb_k$ & $\min\{s : (s,e,k) \in \mathcal{P},\; s > t\} - t$ & Temps avant la prochaine panne du buffer $k$ \\
+\bottomrule
+\end{tabular}
+\caption{Définition des 5 features brutes de l'agent RCF. $B_k$ : buffer du mode $k$, $w_j$ : pénalité unitaire du job $j$, $d_j$ : due date, $p_j^{tot}$ : temps total opératoire, $t$ : temps système courant.}
+\end{table}
+
+\subsection{Observation de l'agent SCD (dimension 31)}
+
+\begin{table}[H]
+\centering
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{@{}clp{6cm}l@{}}
+\toprule
+\textbf{Feature} & \textbf{Calcul (par job $j$ dans $B_{\text{cur}}$)} & \textbf{Signification} & \textbf{Dims} \\
+\midrule
+$ft_1$ & $|B_{\text{cur}}|$ & Taille du buffer courant & 1 \\
+$ft_2^j$ & $w_j \cdot \mathbb{1}[t > d_j]$ & Coût tardif courant du job & $\times$4 \\
+$ft_3^j$ & $w_j$ & Pénalité unitaire du job & $\times$4 \\
+$ft_4^j$ & $d_j - p_j^{tot} - t$ & Slack du job $j$ & $\times$4 \\
+$ft_5^j$ & $d_j$ & Due date du job $j$ & $\times$4 \\
+$ft_6^j$ & $r_j$ & Temps d'arrivée du job $j$ & $\times$4 \\
+$ft_7^j$ & $p_j^{tot}$ & Temps total opératoire & $\times$4 \\
+$ft_8^j$ & $1 - \hat{W}_j/p_j^{tot}$ & Taux d'utilisation estimé & $\times$4 \\
+$z_0, z_{+}$ & comptages de $ft_2 = 0$ & Répartition jobs en retard/non & 2 \\
+\bottomrule
+\end{tabular}
+\caption{Features de l'agent SCD. Chaque feature $ft_k^j$ donne 4 agrégats (max, min, mean, std) après normalisation, soit $1 + 7 \times 4 + 2 = 31$ dimensions.}
+\end{table}
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Espaces d'action}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  actbox/.style={rectangle, rounded corners=3pt, draw=#1, fill=#1!12,
+                 text width=5cm, align=left, minimum height=0.7cm,
+                 font=\small, inner sep=5pt},
+  header/.style={rectangle, rounded corners=3pt, draw=#1, fill=#1,
+                 text width=5cm, align=center, font=\small\bfseries\color{white},
+                 minimum height=0.6cm}
+]
+
+% ── RCF ──
+\node[header=rcfblue] (hrcf) at (-3.5, 0) {Agent RCF (4 actions)};
+\foreach \i/\lbl in {
+  0/Max tardivité totale buffer,
+  1/Max tardivité moyenne buffer,
+  2/Max nombre de jobs buffer,
+  3/Min slack moyen buffer}
+{
+  \node[actbox=rcfblue, below={\i*0.85cm + 0.15cm} of hrcf]
+    {\textbf{A\i :} \lbl};
+}
+
+% ── SCD ──
+\node[header=scdorange] (hscd) at (3.5, 0) {Agent SCD (8 actions)};
+\foreach \i/\lbl in {
+  0/Max tardivité courante (job),
+  1/Max pénalité unitaire $w_j$,
+  2/Min slack $d_j - p_j - t$,
+  3/Earliest Due Date (EDD),
+  4/Earliest Arrival (FIFO),
+  5/Shortest Processing Time (SPT),
+  6/Longest Processing Time (LPT),
+  7/Max taux d'utilisation estimé}
+{
+  \node[actbox=scdorange, below={\i*0.85cm + 0.15cm} of hscd]
+    {\textbf{A\i :} \lbl};
+}
+
+\end{tikzpicture}
+\caption{Espaces d'action des deux agents. Chaque action sélectionne une règle heuristique de priorité.}
+\label{fig:actions}
+\end{figure}
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Fonctions de récompense}
+
+\subsection{Récompense de l'agent SCD}
+
+À chaque job ordonnancé, la récompense est calculée sur la fenêtre de temps $[t_s, t_e]$ :
+
+\begin{equation}
+r_{\text{SCD}} = -\frac{1}{t_e - t_s} \left(
+    \underbrace{\sum_{j \in B_{\text{cur}}} z_j \cdot w_j \cdot (t_e - \max(t_s, d_j))}_{\text{pénalité buffer}}
+    +
+    \underbrace{\sum_{j \in \text{WIP}} z_j \cdot w_j \cdot (\min(C_j^{\text{last}}, t_e) - \max(t_s, d_j))}_{\text{pénalité WIP}}
+\right)
+\label{eq:rscd}
+\end{equation}
+
+avec $z_j = \mathbb{1}[d_j < t_e]$ l'indicateur de retard et $C_j^{\text{last}}$ le temps de complétion final du job.
+
+\subsection{Récompense de l'agent RCF}
+
+La récompense de reconfiguration agrège trois groupes de jobs sur $[t_s, t_e]$ et intègre un terme de bonus/malus lié aux pannes :
+
+\begin{equation}
+r_{\text{RCF}} = r_{\text{base}} - \underbrace{\alpha \cdot \sum_{j \in B_{k^*}} w_j \cdot \mathbb{1}[t_{\text{break}} \leq \delta,\; k^* \neq k_{\text{chosen}}]}_{\text{malus panne}}
++ \underbrace{\beta \cdot \sum_{j \in B_{k_{\text{chosen}}}} w_j \cdot \mathbb{1}[t_{\text{break}} \leq \delta,\; k_{\text{chosen}} = k^*]}_{\text{bonus panne}}
+\label{eq:rrcf}
+\end{equation}
+
+\begin{equation}
+r_{\text{base}} = -\frac{1}{t_e - t_s}\left(P_{\text{BF}} + P_{\text{FNS}} + P_{\text{WIP}}\right)
+\end{equation}
+
+\begin{table}[H]
+\centering
+\renewcommand{\arraystretch}{1.4}
+\begin{tabular}{@{}llp{7cm}@{}}
+\toprule
+\textbf{Terme} & \textbf{Groupe} & \textbf{Description} \\
+\midrule
+$P_{\text{BF}}$ & Buffers (BF) & Pénalité des jobs en attente dans tous les buffers \\
+$P_{\text{FNS}}$ & Finis (FNS) & Pénalité des jobs dont le traitement est terminé depuis le dernier reconfiguration step \\
+$P_{\text{WIP}}$ & En cours (WIP) & Pénalité des jobs encore sur les machines \\
+$k^*$ & -- & Buffer avec la panne la plus imminente ($t_{\text{break}} = \min_k ttb_k$) \\
+$\delta$ & -- & Seuil de proximité (600 unités de temps, \texttt{DELTA\_FOR\_BREAKDOWN}) \\
+$\alpha, \beta$ & -- & Coefficients de malus/bonus (tous deux = 1) \\
+\bottomrule
+\end{tabular}
+\caption{Paramètres de la récompense RCF.}
+\end{table}
+
+\subsection{Schéma de la récompense RCF}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  block/.style={rectangle, rounded corners=4pt, draw=#1, fill=#1!12,
+                text width=3.5cm, align=center, minimum height=0.9cm, font=\small},
+  plus/.style={circle, draw=envgreen, fill=envgreen!20,
+               inner sep=2pt, font=\bfseries\small},
+  minus/.style={circle, draw=rewardred, fill=rewardred!20,
+                inner sep=2pt, font=\bfseries\small},
+  arr/.style={-Stealth, thick, #1}
+]
+
+\node[block=darkgrey] (rbase) at (0,0) {$r_{\text{base}}$\\(pénalité BF+FNS+WIP)};
+\node[block=breakpurple] (malus) at (-3.5,-2) {Malus panne\\($\alpha \cdot \Sigma w_j$)\\si $ttb_{k^*} \leq \delta$\\et $k_{\text{chosen}} \neq k^*$};
+\node[block=envgreen] (bonus) at (3.5,-2) {Bonus panne\\($\beta \cdot \Sigma w_j$)\\si $ttb_{k_{\text{chosen}}} \leq \delta$\\et $k_{\text{chosen}} = k^*$};
+
+\node[block=rewardred, minimum width=4cm] (rfinal) at (0,-4) {$r_{\text{RCF}}$ \textbf{finale}};
+
+\node[minus] (m1) at (-1.5, -2) {$-$};
+\node[plus]  (p1) at (1.5, -2)  {$+$};
+
+\draw[arr=darkgrey]     (rbase)  -- (m1);
+\draw[arr=breakpurple]  (malus)  -- (m1);
+\draw[arr=darkgrey]     (m1)     -- (p1);
+\draw[arr=envgreen]     (bonus)  -- (p1);
+\draw[arr=rewardred]    (p1)     -- (rfinal);
+
+\end{tikzpicture}
+\caption{Composition de la récompense de l'agent RCF. La récompense de base (négative) est modulée par un malus si on ignore un buffer proche de la panne, et un bonus si on choisit d'y aller en priorité.}
+\label{fig:reward}
+\end{figure}
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Modèle de pannes (Breakdowns)}
+
+\subsection{Génération des événements de panne}
+
+Les pannes sont générées aléatoirement par \texttt{panne\_par\_mode\_600()} avec deux régimes selon le type d'indisponibilité de l'instance :
+
+\begin{table}[H]
+\centering
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Type} & \textbf{Fenêtre temporelle} & \textbf{Paramètres} \\
+\midrule
+\texttt{nb\_f} (pannes fixes) & $[T_f/20,\; T_f/2]$ & delay=10\%, $\delta$=5, fraction=20 \\
+\texttt{nb\_e} (pannes étendues) & $[T_f/2,\; T_f]$ & delay=5\%, $\delta$=5, fraction=2 \\
+\bottomrule
+\end{tabular}
+\caption{Paramétrage des pannes selon le type d'instance. $T_f$ = temps système final estimé.}
+\end{table}
+
+Les contraintes de génération garantissent :
+\begin{itemize}
+    \item Absence de chevauchement pour un même mode.
+    \item Au moins 100 unités de temps entre deux pannes d'un même mode.
+    \item Jamais \textbf{tous} les modes simultanément en panne.
+\end{itemize}
+
+\subsection{Diagramme temporel des pannes}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[xscale=0.012, yscale=0.9]
+
+% Axes
+\draw[-Stealth, thick] (0,0) -- (1100,0) node[right] {Temps};
+\draw[-Stealth, thick] (0,-0.3) -- (0,3.5) node[above] {Mode};
+
+% Lignes de grille
+\foreach \y in {0,1,2,3} {
+    \draw[dotted, gray!50] (0,\y) -- (1050,\y);
+    \node[left, font=\scriptsize] at (-10,\y) {M\y};
+}
+
+% Ligne temps final estimé (T_f)
+\draw[dashed, darkgrey, thick] (700,-.3) -- (700,3.3)
+    node[above, font=\scriptsize] {$T_f/2$};
+\draw[dashed, darkgrey] (1000,-.3) -- (1000,3.3)
+    node[above, font=\scriptsize] {$T_f$};
+
+% Pannes visitées (colorées)
+\draw[rcfblue, line width=5pt]  (200,0) -- (350,0);
+\draw[scdorange, line width=5pt] (500,1) -- (650,1);
+\draw[envgreen, line width=5pt]  (400,2) -- (520,2);
+\draw[rewardred, line width=5pt] (750,3) -- (870,3);
+
+% Pannes non visitées (grises)
+\draw[gray!40, line width=5pt]   (720,0) -- (840,0);
+\draw[gray!40, line width=5pt]   (800,1) -- (920,1);
+
+% Légende
+\draw[rcfblue, line width=4pt] (50,-0.7) -- (130,-0.7)
+    node[right, font=\scriptsize] {Panne visitée};
+\draw[gray!40, line width=4pt] (350,-0.7) -- (430,-0.7)
+    node[right, font=\scriptsize] {Panne non visitée};
+
+\end{tikzpicture}
+\caption{Exemple de chronogramme des pannes pour 4 modes. Les pannes colorées ont été rencontrées lors de l'exécution (flag \texttt{visited=True}), les grises ne l'ont pas été.}
+\label{fig:pannes}
+\end{figure}
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Paramètres de l'environnement}
+
+\begin{table}[H]
+\centering
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Paramètre} & \textbf{Valeur} & \textbf{Description} \\
+\midrule
+\texttt{setupTime}         & variable        & Temps de reconfiguration entre deux modes \\
+\texttt{nprc}              & 3               & Nombre minimum de jobs avant d'évaluer la reconfiguration \\
+\texttt{nrm}               & 3               & Nombre espéré de reconfigurations par mode \\
+\texttt{factor}            & 1.5             & Coefficient de sécurité pour $T_{\max}$ \\
+\texttt{DELTA\_FOR\_BREAKDOWN} & 600         & Horizon de proximité pour les pannes (unités de temps) \\
+\texttt{alpha\_breakdown}  & 1               & Coefficient du malus de panne \\
+\texttt{beta\_breakdown}   & 1               & Coefficient du bonus de panne \\
+\texttt{breakdown\_on}     & bool            & Active/désactive les pannes \\
+\texttt{delay\_percentage} & instance        & Pourcentage de durée des pannes \\
+\texttt{delta\_percentage} & instance        & Tolérance sur la durée de panne \\
+\texttt{fraction}          & instance        & Fraction du temps avant la première panne \\
+\bottomrule
+\end{tabular}
+\caption{Paramètres de configuration de \texttt{RMSEnv}.}
+\end{table}
+
+% ══════════════════════════════════════════════════════════════════════════════
+\section{Résumé du fonctionnement}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  every node/.style={font=\small},
+  phase/.style={rectangle, rounded corners=5pt, draw=#1, fill=#1!12,
+                text width=4.2cm, align=center, minimum height=1.1cm,
+                font=\small\bfseries},
+  desc/.style={rectangle, rounded corners=3pt, draw=gray!50, fill=gray!5,
+               text width=4.2cm, align=left, font=\footnotesize, inner sep=4pt},
+  arr/.style={-Stealth, thick, gray}
+]
+
+\node[phase=rcfblue]  (p1) at (0,   0) {1. Initialisation};
+\node[phase=envgreen] (p2) at (5.5, 0) {2. Reconfiguration};
+\node[phase=scdorange](p3) at (11,  0) {3. Ordonnancement};
+\node[phase=darkgrey] (p4) at (5.5,-3) {4. Terminaison};
+
+\node[desc, below=0.2cm of p1]
+    {Lecture instance CSV\\Génération pannes\\Arrivée jobs $t \leq 0$};
+\node[desc, below=0.2cm of p2]
+    {Agent RCF choisit mode\\Machines reconfigurées\\system\_time += setupTime};
+\node[desc, below=0.2cm of p3]
+    {Agent SCD choisit job\\Complétion calculée\\Récompenses mises à jour};
+\node[desc, below=0.2cm of p4]
+    {Tous jobs traités\\Coût tardivité total calculé\\Episode terminé};
+
+\draw[arr] (p1) -- (p2);
+\draw[arr] (p2) -- (p3);
+\draw[arr] (p3) to[bend left=20] node[above, font=\scriptsize] {si reconfigure} (p2);
+\draw[arr] (p3) to[bend right=10] node[right, font=\scriptsize] {si terminé} (p4);
+
+\end{tikzpicture}
+\caption{Vue synthétique des 4 phases d'un épisode.}
+\label{fig:summary}
+\end{figure}
+
+Le coût final de l'épisode, utilisé comme métrique d'évaluation, est :
+\[
+\boxed{C_{\text{total}} = \sum_{j=1}^{n} w_j \cdot \max(0,\; C_j^{\text{last}} - d_j) \;/\; 1000}
+\]
+
+% ══════════════════════════════════════════════════════════════════════════════
+\end{document}
