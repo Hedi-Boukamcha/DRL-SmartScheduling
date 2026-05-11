@@ -18,8 +18,8 @@ class RMS:
         self.work_in_progress_jobs = work_in_progress_jobs
         self.finished_jobs = finished_jobs
 
-        self.global_minimums_RCF = {'ft1': 0, 'ft2': 0, 'ft3': 0, 'ft4': -4771.64496802094, 'time_to_break': 0.0008713550787433633}
-        self.global_maximums_RCF ={'ft1': 24, 'ft2': 32.613989871791965, 'ft3': 4.999967757724088, 'ft4': 9363.481503349823, 'time_to_break': 999999}
+        self.global_minimums_RCF = {'ft1': 0, 'ft2': 0, 'ft3': 0, 'ft4': -4771.64496802094}
+        self.global_maximums_RCF ={'ft1': 24, 'ft2': 32.613989871791965, 'ft3': 4.999967757724088, 'ft4': 9363.481503349823}
         # DataFrames to store the features for RCF and SCD
         self.rcf_features_df = pd.DataFrame(columns=['ft1', 'ft2', 'ft3', 'ft4'])
         self.scd_features_df = pd.DataFrame(columns=['ft1', 'ft2', 'ft3', 'ft4', 'ft5', 'ft6', 'ft7', 'ft8'])
@@ -44,7 +44,7 @@ class RMS:
             return 0  # Handle division by zero edge case
         return (value - min_val) / (max_val - min_val)
 
-    def get_observation(self, agent: str, system_time: int, current_mode: int, time_to_breakdown_list: list[int]):
+    def get_observation(self, agent: str, system_time: int, current_mode: int):
         obs_list = []
         if agent == 'RCF':
             ft1, ft2, ft3, ft4 = [], [], [], []
@@ -56,7 +56,7 @@ class RMS:
                 ft4.append((sum(job.dueDate - sum(job.operationTimes) - system_time for job in buffer) / len(buffer)) if len(buffer) != 0 else 0)
 
             # Store the raw features in the DataFrame
-            new_rcf_row = pd.DataFrame({'ft1': [ft1], 'ft2': [ft2], 'ft3': [ft3], 'ft4': [ft4], 'time_to_break': [time_to_breakdown_list]})
+            new_rcf_row = pd.DataFrame({'ft1': [ft1], 'ft2': [ft2], 'ft3': [ft3], 'ft4': [ft4]})
             self.rcf_features_df = pd.concat([self.rcf_features_df, new_rcf_row], ignore_index=True)
 
             # Iterate through each feature and calculate statistics
@@ -78,22 +78,6 @@ class RMS:
                 average = statistics.mean(feature)
                 stdev = statistics.stdev(feature)
                 obs_list.extend([maximum, minimum, average, stdev])
-
-            # --- (3) Ajout du time_to_breakdown_list ---
-            # a) Min-Max scale sur chaque temps avant la panne
-            scaled_ttb = [self.min_max_scale_RCF(ttb, "time_to_break") for ttb in time_to_breakdown_list]
-
-            # b) Agrégation statistique (max, min, mean, stdev)
-            max_ttb = max(scaled_ttb)
-            min_ttb = min(scaled_ttb)
-            mean_ttb = statistics.mean(scaled_ttb)
-            stdev_ttb = statistics.stdev(scaled_ttb) if len(scaled_ttb) > 1 else 0
-
-            # c) On ajoute ces 4 stats à obs_list
-            obs_list.extend([max_ttb, min_ttb, mean_ttb, stdev_ttb])
-
-                
-            # obs_list.extend([0] * 15)
             
         if agent == 'SCD':
             ft2, ft3, ft4, ft5, ft6, ft7, ft8 = [], [], [], [], [], [], []

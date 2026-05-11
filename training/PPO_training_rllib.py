@@ -244,29 +244,24 @@ if __name__ == "__main__":
     ray.init(log_to_driver=True)
     # Define environment creators
     def train_env_creator(args):
+        # REMOVED: Section 4.4 stochastic mode unavailability — kwargs `breakdown_on`,
+        # `delay_percentage`, `delta_percentage`, `fraction` removed (replaced by RUL model).
         return PettingZooEnv(
             RMS_env.env(
                 instances_data_path='new_instances/3_train_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e_metadata.csv',
                 setupTime=60,
                 job_list_path="new_instances/3_train_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e.csv",
-                breakdown_on=True,
-                delay_percentage=10, 
-                delta_percentage=2, 
-                fraction=20,
                 csv_file_name_of_final_system_time="final_system_times_40000.csv",
             )
         )
 
     def eval_env_creator(args):
+        # REMOVED: Section 4.4 stochastic mode unavailability — kwargs removed (see above).
         return PettingZooEnv(
             RMS_env.env(
                 instances_data_path='new_instances/1_test_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e_metadata.csv',
                 setupTime=60,
                 job_list_path="new_instances/1_test_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e.csv",
-                breakdown_on=True,
-                delay_percentage=10, 
-                delta_percentage=5, 
-                fraction=20,
                 csv_file_name_of_final_system_time="final_system_times_20000.csv",
             )
         )
@@ -321,7 +316,7 @@ if __name__ == "__main__":
                 "RCF": (
                     None,
                     Dict({
-                        "observation": Box(low=0.0, high=1.0, shape=(20,), dtype=np.float64),
+                        "observation": Box(low=0.0, high=1.0, shape=(16,), dtype=np.float64),
                         "action_mask": Box(low=0, high=1, shape=(4,), dtype=np.int8)
                     }),
                     Discrete(4),
