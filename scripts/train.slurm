@@ -9,23 +9,14 @@
 # =============================================================================
 
 # ----- SLURM directives ------------------------------------------------------
-#SBATCH --job-name=rms_mnt_train
-#SBATCH --account=def-CHANGEME              # EDIT-ME: your sponsor account
 #SBATCH --nodes=1
-#SBATCH --ntasks=1
-#SBATCH --cpus-per-task=8                   # CPU cores for env runners + driver
-#SBATCH --mem=32G
-#SBATCH --gres=gpu:nvidia_h100_80gb_hbm3_1g.10gb:1   # smallest H100 MIG slice (10 GB); plenty for this MLP
-# Alternatives if you want more horsepower (queue is longer):
-#   --gres=gpu:nvidia_h100_80gb_hbm3_2g.20gb:1      # 2/7 of an H100, 20 GB
-#   --gres=gpu:nvidia_h100_80gb_hbm3_3g.40gb:1      # 3/7 of an H100, 40 GB
-#   --gres=gpu:h100:1                                # full H100, 80 GB (overkill)
-#SBATCH --time=24:00:00                     # bump to 72:00:00 for full 5000 epochs
-#SBATCH --output=logs/%x-%j.out
-#SBATCH --error=logs/%x-%j.err
-#SBATCH --mail-type=END,FAIL
-#SBATCH --mail-user=CHANGEME@example.com    # EDIT-ME
-
+#SBATCH --cpus-per-task=4
+#SBATCH --gpus=h100_3g.40gb:1
+#SBATCH --time=03:00:00
+#SBATCH --mem=16G
+#SBATCH --account=def-adhaj
+#SBATCH --mail-user=wael.khemakhem.1@ulaval.ca
+#SBATCH --mail-type=FAIL
 set -euo pipefail
 
 # ----- Paths -----------------------------------------------------------------
