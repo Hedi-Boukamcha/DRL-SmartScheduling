@@ -24,7 +24,8 @@
       "Bash(pandoc -t plain /home/wael/myprojects/RMSWithRL/Notes_Agent_Maintenance_v4.docx)",
       "Bash(python *)",
       "Bash(grep -E '^\\(inference|Dockerfile\\)$')",
-      "Bash(grep '^models.py$')"
+      "Bash(grep '^models.py$')",
+      "Bash(chmod +x /home/wael/myprojects/RMSWithRL/scripts/train.slurm)"
     ]
   }
 }
