@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="app.diagrams.net" version="22.0.0">
+  <diagram id="diagram1" name="AEC Cycle">
+    <mxGraphModel dx="1300" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1300" pageHeight="900" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <mxCell id="title" value="AEC cycle: RCF → SCD → MNT-judgment → (MNT?) → RCF-judgment → ..." style="text;html=1;align=center;fontSize=18;fontStyle=1" vertex="1" parent="1">
+          <mxGeometry x="100" y="20" width="1100" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="subtitle" value="MNT is consulted ONLY after SCD, and ONLY if maintenance_judgment fires.  A broken couple (RUL = 0 on the active mode) forces a corrective tick and masks all other couples." style="text;html=1;align=center;fontSize=12;fontStyle=2" vertex="1" parent="1">
+          <mxGeometry x="100" y="50" width="1100" height="22" as="geometry" />
+        </mxCell>
+
+        <mxCell id="start" value="reset()" style="ellipse;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;fontStyle=2" vertex="1" parent="1">
+          <mxGeometry x="80" y="160" width="80" height="40" as="geometry" />
+        </mxCell>
+
+        <mxCell id="rcf" value="RCF&#10;Select a mode&#10;Discrete(4)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=13;fontStyle=1" vertex="1" parent="1">
+          <mxGeometry x="280" y="140" width="200" height="80" as="geometry" />
+        </mxCell>
+
+        <mxCell id="scd" value="SCD&#10;Select a job&#10;Discrete(8)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=13;fontStyle=1" vertex="1" parent="1">
+          <mxGeometry x="900" y="140" width="200" height="80" as="geometry" />
+        </mxCell>
+
+        <mxCell id="mnt_jud" value="MNT&#10;judgment" style="triangle;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;direction=west" vertex="1" parent="1">
+          <mxGeometry x="980" y="380" width="100" height="100" as="geometry" />
+        </mxCell>
+
+        <mxCell id="mnt_agent" value="Perform MNT&#10;maintenance&#10;MultiBinary(m·X)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=13;fontStyle=1" vertex="1" parent="1">
+          <mxGeometry x="540" y="395" width="200" height="80" as="geometry" />
+        </mxCell>
+
+        <mxCell id="rcf_jud" value="RCF&#10;judgment" style="triangle;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;direction=east" vertex="1" parent="1">
+          <mxGeometry x="220" y="380" width="100" height="100" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_start" value="" style="endArrow=classic;html=1" edge="1" parent="1" source="start" target="rcf">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_rcf_scd" value="t ← t + setupTime&#10;mode ← k'" style="endArrow=classic;html=1;exitX=1;exitY=0.5;entryX=0;entryY=0.5;fontSize=10;fontStyle=2;fontColor=#006633" edge="1" parent="1" source="rcf" target="scd">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_scd_mntjud" value="t ← ct_new_job[0]&#10;decrement RUL on (last_eval, t]" style="endArrow=classic;html=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;fontSize=10;fontStyle=2;fontColor=#003366" edge="1" parent="1" source="scd" target="mnt_jud">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_mntjud_mnt" value="YES&#10;(any RUL[i][k] ≤ thr)" style="endArrow=classic;html=1;exitX=0;exitY=0.5;entryX=1;entryY=0.5;fontSize=11;fontStyle=1;fontColor=#993300" edge="1" parent="1" source="mnt_jud" target="mnt_agent">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_mnt_rcfjud" value="t ← t + Δ_max&#10;(per-machine freeze)" style="endArrow=classic;html=1;exitX=0;exitY=0.5;entryX=1;entryY=0.5;fontSize=10;fontStyle=2;fontColor=#993300" edge="1" parent="1" source="mnt_agent" target="rcf_jud">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_mntjud_rcfjud" value="NO" style="endArrow=classic;html=1;edgeStyle=orthogonalEdgeStyle;exitX=0.5;exitY=1;entryX=0.5;entryY=1;fontSize=11;fontStyle=1;fontColor=#006633" edge="1" parent="1" source="mnt_jud" target="rcf_jud">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1030" y="640" />
+              <mxPoint x="270" y="640" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="e_rcfjud_rcf" value="YES" style="endArrow=classic;html=1;edgeStyle=orthogonalEdgeStyle;exitX=0.5;exitY=0;entryX=0.5;entryY=1;fontSize=11;fontStyle=1;fontColor=#cc0000" edge="1" parent="1" source="rcf_jud" target="rcf">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+
+        <mxCell id="e_rcfjud_scd" value="NO" style="endArrow=classic;html=1;edgeStyle=orthogonalEdgeStyle;exitX=1;exitY=0.5;entryX=0.5;entryY=1;fontSize=11;fontStyle=1;fontColor=#006633" edge="1" parent="1" source="rcf_jud" target="scd">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="620" y="430" />
+              <mxPoint x="620" y="700" />
+              <mxPoint x="1000" y="700" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+
+        <mxCell id="mnt_box" value="MNT judgment&#10;&#10;Fires iff at least one couple is below the threshold:&#10;     ∃ (i, k) such that  RUL[i][k] ≤ mnt_threshold_pct · RUL₀&#10;&#10;Default mnt_threshold_pct = 0.3   (i.e. ≤ 30 % of RUL₀)" style="text;html=1;align=left;fontSize=11;fillColor=#fff8dc;strokeColor=#d6b656;verticalAlign=middle;spacingLeft=10" vertex="1" parent="1">
+          <mxGeometry x="100" y="740" width="540" height="130" as="geometry" />
+        </mxCell>
+
+        <mxCell id="force_box" value="Forced corrective (special case of the YES branch)&#10;&#10;If any machine i* has RUL[i*][active_mode] = 0:&#10;  • force_mask sets bit (i*, active_mode) = 1 (corrective is mandatory).&#10;  • action_mask sets ONLY (i*, active_mode) = 1 — all other couples masked off.&#10;  ⇒ The MNT agent can only perform the corrective; preventive actions blocked." style="text;html=1;align=left;fontSize=11;fillColor=#fce4d8;strokeColor=#b85450;verticalAlign=middle;spacingLeft=10" vertex="1" parent="1">
+          <mxGeometry x="660" y="740" width="540" height="130" as="geometry" />
+        </mxCell>
+
+        <mxCell id="rcf_jud_box" value="RCF judgment fires if ANY of:&#10;  • current buffer is empty&#10;  • no overdue jobs left in current buffer&#10;  • jobs_processed_in_current_mode ≥ njud  AND  ψ_current_buffer ≤ 70th percentile&#10;Note: if any RUL[i*][active_mode] = 0 was not yet cleared, MNT judgment already caught it, so RCF judgment also fires on the post-MNT state if the corrective failed (it cannot fail with the force_mask above)." style="text;html=1;align=left;fontSize=10;fillColor=#f5f5f5;strokeColor=#a0a0a0;verticalAlign=middle;spacingLeft=10" vertex="1" parent="1">
+          <mxGeometry x="100" y="555" width="1100" height="100" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

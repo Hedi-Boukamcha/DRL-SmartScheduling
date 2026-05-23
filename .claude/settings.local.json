@@ -21,7 +21,10 @@
       "Bash(dpkg -l)",
       "Bash(/home/wael/myprojects/RMSWithRL/myenv/bin/python -c ' *)",
       "Bash(pip3 show *)",
-      "Bash(pandoc -t plain /home/wael/myprojects/RMSWithRL/Notes_Agent_Maintenance_v4.docx)"
+      "Bash(pandoc -t plain /home/wael/myprojects/RMSWithRL/Notes_Agent_Maintenance_v4.docx)",
+      "Bash(python *)",
+      "Bash(grep -E '^\\(inference|Dockerfile\\)$')",
+      "Bash(grep '^models.py$')"
     ]
   }
 }

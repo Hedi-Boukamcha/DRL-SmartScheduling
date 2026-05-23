@@ -1,3 +1,26 @@
+import os
+import sys
+import warnings
+
+# ---- Quiet mode (must be set BEFORE any heavy imports) ---------------------
+# Silence TensorFlow's CUDA factory probing (the cuDNN/cuBLAS lines), gRPC,
+# and Python deprecation/user warnings. PYTHONWARNINGS propagates into Ray
+# worker subprocesses too.
+os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
+os.environ.setdefault("GRPC_VERBOSITY", "ERROR")
+os.environ.setdefault("GLOG_minloglevel", "3")
+os.environ.setdefault("PYTHONWARNINGS", "ignore")
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+warnings.filterwarnings("ignore", category=UserWarning)
+warnings.filterwarnings("ignore", category=FutureWarning)
+
+# Make the repo root importable so `environment.*` / `training.*` resolve when this
+# script is launched as `python training/PPO_training_rllib.py` (which would only
+# add `training/` to sys.path otherwise).
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
 import argparse
 import pandas as pd
 import numpy as np
@@ -14,7 +37,8 @@ import os
 import tempfile
 from datetime import datetime
 import torch.nn.functional as F
-from  gymnasium.spaces import Box, Discrete, Dict  
+from  gymnasium.spaces import Box, Discrete, Dict, MultiBinary
+from training.custom_dist_mnt import BernoulliMNT
 from ray.rllib.algorithms.callbacks import DefaultCallbacks
 import torch.nn as nn
 from ray.rllib.models.torch.torch_modelv2 import TorchModelV2
@@ -91,6 +115,49 @@ class CustomModelSCD(TorchModelV2, nn.Module):
         masked_logits = logits 
 
         return masked_logits, state
+
+    def value_function(self):
+        return torch.squeeze(self.value_branch(self._features), -1)
+
+
+class CustomModelMNT(TorchModelV2, nn.Module):
+    """
+    MNT actor-critic backbone (Notes_Agent_Maintenance_v4.docx §3.5.5).
+
+    Input: 580-dim padded vector (RUL matrix + WIP/BF stats + binary masks).
+    Output: m_max * X_max = 400 raw logits — sigmoid + Bernoulli sampling is done
+    inside the registered `BernoulliMNT` action distribution, which also reads the
+    `action_mask` / `force_mask` keys stored on `self._last_obs_dict`.
+    """
+    def __init__(self, obs_space, action_space, num_outputs, model_config, name):
+        TorchModelV2.__init__(self, obs_space, action_space, num_outputs, model_config, name)
+        nn.Module.__init__(self)
+
+        # Defensive: RLlib may forward num_outputs as a 1-tuple for non-Discrete
+        # action spaces. Flatten to an int.
+        if not isinstance(num_outputs, int):
+            num_outputs = int(np.prod(num_outputs))
+
+        hiddens = model_config["fcnet_hiddens"]
+        self.fc1 = nn.Linear(obs_space['observation'].shape[0], hiddens[0])
+        self.fc2 = nn.Linear(hiddens[0], hiddens[1])
+        self.fc3 = nn.Linear(hiddens[1], hiddens[2])
+        self.fc4 = nn.Linear(hiddens[2], num_outputs)
+        self.value_branch = nn.Linear(hiddens[2], 1)
+        self._last_obs_dict = None
+
+    def forward(self, input_dict, state, seq_lens):
+        obs = input_dict["obs"]
+        observation = obs["observation"]
+        # Stash for the custom Bernoulli distribution (action_mask + force_mask).
+        self._last_obs_dict = obs
+
+        x = F.relu(self.fc1(observation))
+        x = F.relu(self.fc2(x))
+        x = F.relu(self.fc3(x))
+        self._features = x
+        logits = self.fc4(x)
+        return logits, state
 
     def value_function(self):
         return torch.squeeze(self.value_branch(self._features), -1)
@@ -194,6 +261,28 @@ parser.add_argument(
     default=1e-6,
     help="Learning rate for the SCD policy."
 )
+parser.add_argument(
+    "--learning-rate-mnt",
+    type=float,
+    default=1e-5,
+    help="Learning rate for the MNT policy."
+)
+
+# MNT / RUL hyperparameters (Notes_Agent_Maintenance_v4.docx §2, §3.3)
+parser.add_argument("--rul-init", type=int, default=20,
+                    help="Initial RUL value RUL0 (§2.1; try 10 or 20).")
+parser.add_argument("--degradation-prob", type=float, default=0.5,
+                    help="Per-job RUL decrement probability p (§2.2).")
+parser.add_argument("--tau-maint", type=float, default=5.0,
+                    help="Maintenance duration coefficient τ (§3.3).")
+parser.add_argument("--cm-cost", type=float, default=1.5,
+                    help="Corrective maintenance cost CM (§3.3).")
+parser.add_argument("--cbm-cost", type=float, default=0.5,
+                    help="Preventive maintenance cost coefficient CBM (§3.3).")
+parser.add_argument("--mnt-threshold-pct", type=float, default=0.3,
+                    help="MNT judgment threshold as a fraction of RUL₀. MNT is consulted "
+                         "iff any RUL[i][k] <= mnt_threshold_pct * RUL₀. A broken couple "
+                         "(RUL = 0) always triggers it (forced corrective).")
 
 # FCNET
 parser.add_argument(
@@ -243,26 +332,32 @@ if __name__ == "__main__":
     # Initialize Ray
     ray.init(log_to_driver=True)
     # Define environment creators
-    def train_env_creator(args):
-        # REMOVED: Section 4.4 stochastic mode unavailability — kwargs `breakdown_on`,
-        # `delay_percentage`, `delta_percentage`, `fraction` removed (replaced by RUL model).
+    mnt_env_kwargs = dict(
+        rul_init=args.rul_init,
+        degradation_prob=args.degradation_prob,
+        tau_maint=args.tau_maint,
+        cm_cost=args.cm_cost,
+        cbm_cost=args.cbm_cost,
+        mnt_threshold_pct=args.mnt_threshold_pct,
+    )
+
+    def train_env_creator(_):
         return PettingZooEnv(
             RMS_env.env(
-                instances_data_path='new_instances/3_train_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e_metadata.csv',
+                instances_data_path='instances/80_train_instance_per_type_metadata.csv',
                 setupTime=60,
-                job_list_path="new_instances/3_train_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e.csv",
-                csv_file_name_of_final_system_time="final_system_times_40000.csv",
+                job_list_path="instances/80_train_instance_per_type.csv",
+                **mnt_env_kwargs,
             )
         )
 
-    def eval_env_creator(args):
-        # REMOVED: Section 4.4 stochastic mode unavailability — kwargs removed (see above).
+    def eval_env_creator(_):
         return PettingZooEnv(
             RMS_env.env(
-                instances_data_path='new_instances/1_test_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e_metadata.csv',
+                instances_data_path='instances/20_test_instance_per_type_metadata.csv',
                 setupTime=60,
-                job_list_path="new_instances/1_test_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e.csv",
-                csv_file_name_of_final_system_time="final_system_times_20000.csv",
+                job_list_path="instances/20_test_instance_per_type.csv",
+                **mnt_env_kwargs,
             )
         )
 
@@ -272,17 +367,16 @@ if __name__ == "__main__":
 
     ModelCatalog.register_custom_model("custom_model_rcf", CustomModelRCF)
     ModelCatalog.register_custom_model("custom_model_scd", CustomModelSCD)
+    ModelCatalog.register_custom_model("custom_model_mnt", CustomModelMNT)
+    ModelCatalog.register_custom_action_dist("bernoulli_mnt", BernoulliMNT)
 
 
 
     # Map agent to policy
     def agent_to_policy_map(agent_id):
-        if agent_id == "RCF":
-            return "RCF"
-        elif agent_id == "SCD":
-            return "SCD"
-        else:
-            raise ValueError(f"Unknown agent type: {agent_id}")
+        if agent_id in ("RCF", "SCD", "MNT"):
+            return agent_id
+        raise ValueError(f"Unknown agent type: {agent_id}")
 
     # Configure PPO algorithm
     config = (
@@ -316,7 +410,7 @@ if __name__ == "__main__":
                 "RCF": (
                     None,
                     Dict({
-                        "observation": Box(low=0.0, high=1.0, shape=(16,), dtype=np.float64),
+                        "observation": Box(low=0.0, high=1.0, shape=(20,), dtype=np.float64),
                         "action_mask": Box(low=0, high=1, shape=(4,), dtype=np.int8)
                     }),
                     Discrete(4),
@@ -339,6 +433,22 @@ if __name__ == "__main__":
                             "custom_model": "custom_model_scd",
                         },
                         "lr": args.learning_rate_scd,
+                    },
+                ),
+                "MNT": (
+                    None,
+                    Dict({
+                        "observation": Box(low=-1.0, high=1e6, shape=(580,), dtype=np.float64),
+                        "action_mask": Box(low=0, high=1, shape=(400,), dtype=np.int8),
+                        "force_mask": Box(low=0, high=1, shape=(400,), dtype=np.int8),
+                    }),
+                    MultiBinary(400),
+                    {
+                        "model": {
+                            "custom_model": "custom_model_mnt",
+                            "custom_action_dist": "bernoulli_mnt",
+                        },
+                        "lr": args.learning_rate_mnt,
                     },
                 ),
             },
@@ -387,7 +497,7 @@ if __name__ == "__main__":
     epochs_for_decay = int(0.7 * num_epochs)  # 70% of total epochs (3500)
     initial_entropy = 0.01
     final_entropy = 0.001
-    df = pd.DataFrame(columns=["average_ep_reward_RCF", "average_ep_reward_SCD", "average_total_tardiness_cost"])
+    df = pd.DataFrame(columns=["average_ep_reward_RCF", "average_ep_reward_SCD", "average_ep_reward_MNT", "average_total_tardiness_cost"])
     csv_file_path = f"results_PPO_{args.prefix_results}.csv"
 
     best_total_tardiness_cost = float("inf")  # Start with infinity (no best value yet)
@@ -427,6 +537,7 @@ if __name__ == "__main__":
         total_tardiness_cost = []
         total_SCD_rewards = []
         total_RCF_rewards = []
+        total_MNT_rewards = []
         # Load the environment for inference
         env = eval_env_creator(None)
 
@@ -435,32 +546,30 @@ if __name__ == "__main__":
         env = env.env
 
         for _ in tqdm(range(4000), desc="Testing Progress (episodes)"):
-            RCF_episode_reward = 0
             env.reset(seed=42)
             for agent in env.agent_iter():
                 observation, reward, termination, truncation, info= env.last()
 
                 if termination or truncation:
-                        action = None
+                    action = None
                 else:
                     policy_id = agent_to_policy_map(agent)
                     policy = algo.get_policy(policy_id)
-                    # Compute action using the policy
-                    # Wrap observation to match the expected format
                     obs_wrapped = {
                         "observation": observation["observation"],
-                        "action_mask": observation["action_mask"]
+                        "action_mask": observation["action_mask"],
                     }
-                    # Compute action using the policy
+                    if agent == "MNT":
+                        obs_wrapped["force_mask"] = observation["force_mask"]
                     action, _, _ = policy.compute_single_action(
                         obs_wrapped,
-                        explore=False  # Disable exploration during inference
+                        explore=False,
                     )
                 env.step(action)
             total_RCF_rewards.append(sum(env.list_of_RCF_rewards)/len(env.list_of_RCF_rewards))
             total_SCD_rewards.append(sum(env.list_of_SCD_rewards)/len(env.list_of_SCD_rewards))
+            total_MNT_rewards.append(sum(env.list_of_MNT_rewards)/len(env.list_of_MNT_rewards) if env.list_of_MNT_rewards else 0.0)
             total_tardiness_cost.append(env.total_tardiness_cost)
-        # Calculate and print the mean tardiness cost
         print("Mean Total Tardiness Cost:", sum(total_tardiness_cost) / len(total_tardiness_cost))
 
         current_tardiness_cost = sum(total_tardiness_cost) / len(total_tardiness_cost)
@@ -468,6 +577,7 @@ if __name__ == "__main__":
         df = pd.concat([df, pd.DataFrame([{
         "average_ep_reward_RCF": sum(total_RCF_rewards)/len(total_RCF_rewards),
         "average_ep_reward_SCD": sum(total_SCD_rewards)/len(total_SCD_rewards),
+        "average_ep_reward_MNT": sum(total_MNT_rewards)/len(total_MNT_rewards),
         "average_total_tardiness_cost": current_tardiness_cost
         }])], ignore_index=True)
         df.to_csv(csv_file_path, index=False)

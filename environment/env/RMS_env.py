@@ -3,7 +3,8 @@ from environment.components.Machine import Machine
 from environment.components.Job import Job
 from environment.components.deviceLayer import DeviceLayer
 from environment.components.jobBuffers import JobBuffers
-from environment.components.RMS import RMS
+from environment.components.RMS import RMS, M_MAX, X_MAX
+from environment.components.RUL import RUL
 from .Utils import MachineStatus
 from itertools import cycle
 from collections import defaultdict
@@ -13,7 +14,7 @@ from collections import defaultdict
 import os
 import numpy as np
 import random
-from  gymnasium.spaces import Box, Discrete, Dict
+from  gymnasium.spaces import Box, Discrete, Dict, MultiBinary
 import numpy as np
 import pandas as pd
 import logging
@@ -49,23 +50,33 @@ class RMSEnv(AECEnv):
                  "is_parallelizable": False,
                  }
 
-    def __init__(self, instances_data_path: str, setupTime: int, job_list_path: str, csv_file_name_of_final_system_time: str = None):
-        # REMOVED: Section 4.4 stochastic mode unavailability — kwargs `breakdown_on`,
-        # `delay_percentage`, `delta_percentage`, `fraction` removed (replaced by RUL model,
-        # see Notes_Agent_Maintenance_v4.docx §1).
+    def __init__(self, instances_data_path: str, setupTime: int, job_list_path: str,
+                 rul_init: int = 20, degradation_prob: float = 0.5, tau_maint: float = 5.0,
+                 cm_cost: float = 1.5, cbm_cost: float = 0.5,
+                 mnt_threshold_pct: float = 0.3):
+
         super().__init__()
         self.nprc =3
         self.nrm = 3
         self.factor = 1.5
-        # REMOVED: Section 4.4 — self.beta_breakdown, self.alpha_breakdown,
-        # self.DELTA_FOR_BREAKDOWN, self.breakdown_on, self.delay_percentage,
-        # self.delta_percentage, self.fraction, self.percentage_breakdowns
+        # MNT / RUL hyperparameters
+        self.rul_init = rul_init
+        self.degradation_prob = degradation_prob
+        self.tau_maint = tau_maint
+        self.CM = cm_cost
+        self.CBM = cbm_cost
+        # MNT judgment threshold: trigger MNT iff any RUL[i][k] <= mnt_threshold.
+        # mnt_threshold_pct is a fraction of RUL₀ (e.g. 0.3 → threshold = 0.3 · RUL₀).
+        self.mnt_threshold_pct = mnt_threshold_pct
+        self.mnt_threshold = mnt_threshold_pct * rul_init
         self.total_tardiness_cost = 0
         self.list_of_SCD_rewards = []
         self.list_of_RCF_rewards = []
+        self.list_of_MNT_rewards = []
         self.modes_selected = []
         self.accumulated_RCF_reward = 0
         self.accumulated_SCD_reward = 0
+        self.accumulated_MNT_reward = 0
         self.instances_data_path = instances_data_path
         self.setupTime = setupTime
         self.reconfigure = True
@@ -75,30 +86,35 @@ class RMSEnv(AECEnv):
         self.system_time = 0
         self.current_mode = 0
         self.jobs_processed_in_current_mode = 0
-        self.final_system_time_df = pd.read_csv(csv_file_name_of_final_system_time)
-        # List of agents
-        self.possible_agents = ['RCF', 'SCD']
-        self.agents = self.possible_agents[:]  # Active agents at the start of the episode
+        # List of agents (RCF, SCD, MNT).
+        self.possible_agents = ['RCF', 'SCD', 'MNT']
+        self.agents = self.possible_agents[:]
         self._obs_space_in_preferred_format = True
 
+        mnt_action_dim = M_MAX * X_MAX
         self.observation_spaces = {
-            'RCF': Dict(
-                {
-                "observation": Box(low=0.0, high=1.0, shape=(16,), dtype=np.float64),
-                "action_mask": Box(low=0, high=1, shape=(4,), dtype=np.int8)  # Action mask for RCF with 4 possible actions
-                }),
-            'SCD':  Dict(
-                {
-                "observation":Box(low=0.0, high=1.0, shape=(31,), dtype=np.float64),
-                "action_mask": Box(low=0, high=1, shape=(8,), dtype=np.int8)  # Action mask for SCD with 8 possible actions
-
-                })
-
+            'RCF': Dict({
+                "observation": Box(low=0.0, high=1.0, shape=(20,), dtype=np.float64),
+                "action_mask": Box(low=0, high=1, shape=(4,), dtype=np.int8)
+            }),
+            'SCD': Dict({
+                "observation": Box(low=0.0, high=1.0, shape=(31,), dtype=np.float64),
+                "action_mask": Box(low=0, high=1, shape=(8,), dtype=np.int8)
+            }),
+            'MNT': Dict({
+                # Raw values kept unscaled (RUL ∈ [0, rul_init] with -1 sentinel; fm3..fm8
+                # are tardiness sums/counts). Coarse 1e6 upper bound; the network can absorb
+                # the range. Calibrate later if needed.
+                "observation": Box(low=-1.0, high=1e6, shape=(580,), dtype=np.float64),
+                "action_mask": Box(low=0, high=1, shape=(mnt_action_dim,), dtype=np.int8),
+                "force_mask": Box(low=0, high=1, shape=(mnt_action_dim,), dtype=np.int8),
+            }),
         }
         self._action_space_in_preferred_format = True
         self.action_spaces = {
             'RCF': Discrete(4),
-            'SCD': Discrete(8)
+            'SCD': Discrete(8),
+            'MNT': MultiBinary(mnt_action_dim),
         }
 
     def reset(self, seed=None, options=None):
@@ -110,8 +126,6 @@ class RMSEnv(AECEnv):
         self.first_step = True
         instance_features = self.instances_data.iloc[self.executed_instances]
         self.instance_id = instance_features["instance_id"]
-        # self.final_system_time = 
-        self.final_system_time = self.final_system_time_df[self.final_system_time_df["instance_id"] == self.instance_id]["final_system_time"].values[0]
         self.list_jobs_processed_idx = []
         self.half_time = 0
         self.modes_selected = []
@@ -120,11 +134,8 @@ class RMSEnv(AECEnv):
         number_of_machines = instance_features["m"]
         number_of_modes = instance_features["X"]
         number_of_jobs = instance_features["n"]
-        self.lambda_arrival_rate = instance_features["arrival_rate"]
-        self.nb_f = instance_features['nb_f']
-        self.nb_e = instance_features['nb_e']
-        # REMOVED: Section 4.4 — self.unavailability_type / self.unavailability_value
-        # were used only to parameterize panne_par_mode_600 (deleted).
+        # REMOVED: Section 4.4 — arrival_rate / nb_f / nb_e were only used to
+        # parameterize panne_par_mode_600 (deleted).
 
         self.executed_instances = self.executed_instances + 1
         self.total_tardiness_cost = 0
@@ -138,6 +149,10 @@ class RMSEnv(AECEnv):
         self.RMS = RMS(job_buffers=job_buffers, device_layer=device_layer)
         self.RMS.work_in_progress_jobs = []
         self.RMS.finished_jobs = []
+        # RUL state
+        rng = np.random.default_rng(seed)
+        self.RMS.rul = RUL(self.number_of_machines, self.number_of_modes, self.rul_init, self.degradation_prob, rng)
+        self.RMS.global_maximums_RCF['ft5'] = self.rul_init
         self.jobs_dataframe = pd.read_csv(self.job_list_path)[instance_features['start']:instance_features['end']]
         self.jobs_dataframe["arrived"] = 0
         self.system_time = 0
@@ -170,6 +185,17 @@ class RMSEnv(AECEnv):
         self.terminations = {agent: False for agent in self.possible_agents}
         self.truncations = {agent: False for agent in self.possible_agents}
         self.infos = {agent: {} for agent in self.possible_agents}
+        # Per-episode reward bookkeeping (reset here, not just in __init__, so the
+        # eval loop's per-episode averages reflect the current episode only).
+        self.list_of_RCF_rewards = []
+        self.list_of_SCD_rewards = []
+        self.list_of_MNT_rewards = []
+        self.accumulated_RCF_reward = 0
+        self.accumulated_SCD_reward = 0
+        self.accumulated_MNT_reward = 0
+        # Cursor for per-completion RUL accounting: bounds the half-open interval
+        # (last_rul_eval_time, system_time] over which job completions are charged.
+        self.last_rul_eval_time = 0
         self.agent_selection = 'RCF'  # Start with reconfiguration
         
 
@@ -177,24 +203,66 @@ class RMSEnv(AECEnv):
         """
         Returns the observation for the given agent.
         """
-        observation = np.clip(self.RMS.get_observation(agent, self.system_time, self.current_mode), 0, 1)
-        # Retrieve the action mask for the current agent
+        raw_obs = self.RMS.get_observation(agent, self.system_time, self.current_mode)
+        if agent == 'MNT':
+            # MNT obs is already bounded; do NOT clip (-1 sentinel must survive).
+            observation = raw_obs
+            return {
+                "observation": observation,
+                "action_mask": self._get_mnt_action_mask(),
+                "force_mask": self._get_mnt_force_mask(),
+            }
+        observation = np.clip(raw_obs, 0, 1)
         action_mask = self.get_action_mask(agent)
-
-
-        # Return both the observation and the action mask
         return {"observation": observation, "action_mask": action_mask}
-    
-    def get_action_mask(self, agent):
-        # Initialize action mask with all values set to 1 (allowed by default)
-        if agent == 'RCF':
-            action_mask = np.ones(4, dtype=np.int8)  # RCF has 4 possible actions (strategies)
 
+    def _get_mnt_action_mask(self) -> np.ndarray:
+        """
+        Forced corrective mode (any RUL[i*][current_mode] = 0): only the broken (i*, current_mode)
+        couples are unmasked — every other couple is masked off so the agent can only perform
+        the corrective maintenance.
+
+        Normal mode: all valid (i, k) with i < m and k < X are unmasked.
+
+        Flat row-major (i * X_MAX + k).
+        """
+        mask = np.zeros(M_MAX * X_MAX, dtype=np.int8)
+        if self.RMS.rul is not None and len(self.RMS.rul.is_broken_on_active(self.current_mode)) > 0:
+            for i in self.RMS.rul.is_broken_on_active(self.current_mode):
+                mask[i * X_MAX + self.current_mode] = 1
+            return mask
+        for i in range(self.number_of_machines):
+            mask[i * X_MAX : i * X_MAX + self.number_of_modes] = 1
+        return mask
+
+    def maintenance_judgment(self) -> bool:
+        """
+        MNT judgment: fires iff at least one couple RUL[i][k] is below the threshold
+        (mnt_threshold = mnt_threshold_pct · RUL₀). A broken couple (RUL = 0) always
+        triggers it, which in turn drives the forced corrective via the action / force masks.
+        """
+        if self.RMS.rul is None:
+            return False
+        return bool((self.RMS.rul.matrix <= self.mnt_threshold).any())
+
+    def _get_mnt_force_mask(self) -> np.ndarray:
+        """Force a_MNT[i*, current_mode] = 1 for every machine i* broken on the active mode."""
+        mask = np.zeros(M_MAX * X_MAX, dtype=np.int8)
+        if self.RMS.rul is None:
+            return mask
+        for i in self.RMS.rul.is_broken_on_active(self.current_mode):
+            mask[i * X_MAX + self.current_mode] = 1
+        return mask
+
+    def get_action_mask(self, agent):
+        if agent == 'RCF':
+            return np.ones(4, dtype=np.int8)
         elif agent == 'SCD':
-            action_mask = np.ones(8, dtype=np.int8)  # SCD has 8 possible actions
+            return np.ones(8, dtype=np.int8)
+        elif agent == 'MNT':
+            return self._get_mnt_action_mask()
         else:
             raise ValueError(f"Unknown agent: {agent}")
-        return action_mask
     
     def step(self, action):
         """
@@ -281,6 +349,9 @@ class RMSEnv(AECEnv):
 
             # push forward the system time to the completion time of the selected job on the machine 1 (C0)
             self.system_time = completion_times[0]
+            # Per-completion stochastic RUL decrement:
+            # one Bernoulli(p) trial per (machine i, job) completion in (last_rul_eval_time, system_time].
+            self._decrement_rul_for_completions(self.current_mode)
             # save the end scheduling time in order to used it in the reward computation
             end_scheduling_time = self.system_time
             # compute reward of the scheduling agent
@@ -319,6 +390,10 @@ class RMSEnv(AECEnv):
                                                                     dueDate=float(row['due date']),unitTardinessPenalty=float(row['unit tardiness penalty']),
                                                                     mode=int(row['X']), operationTimes=[float(row[f'tij_M{i+1}']) for i in range(self.number_of_machines)],
                                                                     completion_times= [None for _ in range(self.number_of_machines)]))
+        # if the selected agent is MNT (Notes_Agent_Maintenance_v4.docx §3)
+        elif agent == 'MNT':
+            self._step_mnt(action)
+
         # if the selected agent is the RCF
         elif agent =='RCF':
             self.number_of_changing_mode = self.number_of_changing_mode + 1
@@ -329,22 +404,30 @@ class RMSEnv(AECEnv):
             start_reconfiguration_time = self.system_time
             
 
-            # push the system time forward to the maximum completion time of all jobs in progress.
-            self.system_time = max([job.completion_times[-1] for job in self.RMS.work_in_progress_jobs])
+            # push the system time forward to the maximum completion time of all jobs in
+            # progress (only if WIP is non-empty — under the new AEC flow, RCF can fire
+            # right after SCD drains the last WIP job).
+            if self.RMS.work_in_progress_jobs:
+                self.system_time = max(job.completion_times[-1] for job in self.RMS.work_in_progress_jobs)
 
-            # push the system time to the setup time, because the system takes setup time to change the configuration 
+            # push the system time to the setup time, because the system takes setup time to change the configuration
             self.system_time = self.system_time + self.setupTime
  
             
-            # REMOVED: Section 4.4 stochastic mode unavailability — breakdown detection loop
-            # (buffers_blocked_index_list, breakdown_events visited flag, deadlock escape via
-            # get_closest_active_breakdown_buffer). Replaced by RUL-based blocking in
-            # subsequent steps. For now, off_buffers contains only empty buffers.
             buffers_empty_index_list = []
             for buffer_idx in range(len(self.RMS.job_buffers.job_buffers)):
                 if len(self.RMS.job_buffers.job_buffers[buffer_idx]) == 0:
                     buffers_empty_index_list.append(buffer_idx)
-            off_buffers = list(set(buffers_empty_index_list))
+            off_buffers = list(set(buffers_empty_index_list) | set(self.RMS.rul.blocked_modes()))
+            # Deadlock escape: if every mode is off, free the mode whose blocking will be cleared
+            # by the upcoming MNT tick (i.e. an RUL-only-blocked, non-empty mode).
+            if len(off_buffers) == len(self.RMS.job_buffers.job_buffers):
+                fallback_candidates = [
+                    k for k in self.RMS.rul.blocked_modes()
+                    if len(self.RMS.job_buffers.job_buffers[k]) > 0
+                ]
+                if fallback_candidates:
+                    off_buffers = [k for k in off_buffers if k != fallback_candidates[0]]
 
             # generate the configuration based on the action (strategy)
             generated_configutration = self.RMS.generate_reconfiguration(action, self.system_time,  list(set(off_buffers)))
@@ -374,6 +457,10 @@ class RMSEnv(AECEnv):
 
             assert len(self.RMS.work_in_progress_jobs) == 0
 
+            # Charge the final-drain completions of the OLD mode to the RUL of that mode,
+            # BEFORE we change current_mode and BEFORE the FNS is cleared.
+            self._decrement_rul_for_completions(self.current_mode)
+
             self.list_of_RCF_rewards.append(reconfiguration_agent_reward)
             self.accumulated_RCF_reward = self.accumulated_RCF_reward  + reconfiguration_agent_reward
 
@@ -401,14 +488,21 @@ class RMSEnv(AECEnv):
                                                                     mode=int(row['X']), operationTimes=[float(row[f'tij_M{i+1}']) for i in range(self.number_of_machines)],
                                                                     completion_times= [None for _ in range(self.number_of_machines)]))
 
+        # Agent selection flow:
+        #   RCF                -> SCD
+        #   SCD --MNT jud true--> MNT  | else --RCF jud true--> RCF | else SCD
+        #   MNT --RCF jud true--> RCF  | else SCD
         if self.agent_selection == "SCD":
-            self.reconfigure = self.reconfiguration_judgment(self.system_time, self.nprc, self.nrm)
-            if (self.reconfigure):
-                self.agent_selection = "RCF"
+            if self.maintenance_judgment():
+                self.agent_selection = "MNT"
             else:
-                self.agent_selection = 'SCD'
-        else:
-            self.agent_selection = 'SCD'
+                self.reconfigure = self.reconfiguration_judgment(self.system_time, self.nprc, self.nrm)
+                self.agent_selection = "RCF" if self.reconfigure else "SCD"
+        elif self.agent_selection == "MNT":
+            self.reconfigure = self.reconfiguration_judgment(self.system_time, self.nprc, self.nrm)
+            self.agent_selection = "RCF" if self.reconfigure else "SCD"
+        else:  # RCF (including first_step)
+            self.agent_selection = "SCD"
             
 
         if all(len(buffer) == 0 for buffer in self.RMS.job_buffers.job_buffers):
@@ -450,41 +544,12 @@ class RMSEnv(AECEnv):
 
                     assert len(self.RMS.work_in_progress_jobs) == 0
 
-            # REMOVED: Section 4.4 stochastic mode unavailability — end-of-episode breakdown plot
-            # (plot_breakdowns_events_all_modes_with_counts).
 
         self._accumulate_rewards()
 
 
     # REMOVED: Section 4.4 stochastic mode unavailability — get_closest_active_breakdown_buffer
     # (deadlock-escape helper). Replaced by RUL-based blocking in subsequent steps.
-
-    def calculate_breakdown_percentage(self):
-        """
-        Calculate the percentage of breakdown time compared to the final system time.
-
-        Parameters:
-        ----------
-        events : list of tuples
-            Each tuple represents a breakdown event (start_time, end_time, buffer_idx).
-        final_system_time : float
-            The final system time to use as the reference for the percentage.
-
-        Returns:
-        -------
-        float
-            The percentage of breakdown time compared to the final system time.
-        """
-        if self.system_time <= 0:
-            raise ValueError("Final system time must be greater than 0.")
-
-        # Calculate the total breakdown time
-        total_breakdown_time = self.system_time - self.half_time
-
-        # Compute the percentage
-        breakdown_percentage = (total_breakdown_time / self.system_time) * 100
-
-        return breakdown_percentage
 
     def compute_max_time_horizon(self):
         # 1. Compute total processing time of all jobs
@@ -511,9 +576,10 @@ class RMSEnv(AECEnv):
 
     def reconfiguration_judgment(self, system_time, nprc, nrm) -> bool:
 
-        # REMOVED: Section 4.4 stochastic mode unavailability — breakdown trigger
-        # (loop over self.breakdown_events). Replaced by RUL-based blocking in
-        # subsequent steps (see Notes_Agent_Maintenance_v4.docx §1).
+        # Trigger reconfiguration when at least one machine is broken on the active mode
+        # (Notes_Agent_Maintenance_v4.docx §4.2: v_k == 0 for current_mode).
+        if self.RMS.rul is not None and len(self.RMS.rul.is_broken_on_active(self.current_mode)) > 0:
+            return True
 
         # When the buffer of the current mode is empty
         current_buffer_length = len(self.RMS.job_buffers.job_buffers[self.current_mode])
@@ -542,6 +608,181 @@ class RMSEnv(AECEnv):
             return True
         # If none of the conditions are met
         return False
+
+    def _decrement_rul_for_completions(self, mode: int) -> None:
+        """
+        For every (job, machine i) whose scheduled completion_times[i] falls in
+        (self.last_rul_eval_time, self.system_time], fire one Bernoulli(p) RUL decrement
+        for RUL[i][mode]. Advances `last_rul_eval_time` to
+        `system_time` so completions are never double-counted across calls.
+        """
+        start_t = self.last_rul_eval_time
+        end_t = self.system_time
+        if end_t <= start_t:
+            return
+        for job in self.RMS.work_in_progress_jobs + self.RMS.finished_jobs:
+            ct = job.completion_times
+            if any(c is None for c in ct):
+                continue
+            for i in range(self.number_of_machines):
+                if start_t < ct[i] <= end_t:
+                    self.RMS.rul.step_on_completion(i, mode)
+        self.last_rul_eval_time = end_t
+
+    def _interval_tardiness(self, start_t, end_t):
+        """
+        Sum of tardiness penalties accrued over [start_t, end_t] across the three job sets:
+        buffers (BF) ∪ work-in-progress (WIP) ∪ finished (FNS). Reused by RCF, MNT and
+        scheduling-style reward computations.
+        """
+        if end_t <= start_t:
+            return 0.0
+        tp_bf = 0.0
+        for buffer in self.RMS.job_buffers.job_buffers:
+            for job in buffer:
+                if job.dueDate < end_t:
+                    tp_bf += job.unitTardinessPenalty * (end_t - max(start_t, job.dueDate))
+        tp_wip = 0.0
+        for job in self.RMS.work_in_progress_jobs:
+            if job.completion_times[-1] is None:
+                continue
+            if job.dueDate < job.completion_times[-1]:
+                tss = job.completion_times[-1] if job.completion_times[-1] <= end_t else end_t
+                tp_wip += job.unitTardinessPenalty * (tss - max(start_t, job.dueDate))
+        tp_fns = 0.0
+        for job in self.RMS.finished_jobs:
+            if job.completion_times[-1] is None:
+                continue
+            if job.dueDate < job.completion_times[-1]:
+                tp_fns += job.unitTardinessPenalty * (job.completion_times[-1] - max(start_t, job.dueDate))
+        return tp_bf + tp_wip + tp_fns
+
+    def _decode_mnt_action(self, action):
+        """Convert RLlib's flat MultiBinary(400) action into an (m_max, X_max) int8 matrix."""
+        arr = np.asarray(action, dtype=np.int8).reshape(M_MAX, X_MAX)
+        return arr
+
+    def _step_mnt(self, action):
+        """
+        Execute the MNT step with **per-machine** maintenance freezing.
+
+        Departs from the doc's whole-line "Δ_maint^total = max" by independently
+        immobilizing each machine i for `Δ_maint(i) = max_k (RUL₀ − RUL[i][k]) · τ`
+        over the (i, k) couples being maintained on machine i (0 if none). Non-
+        maintained machines keep working — their in-flight jobs continue and may
+        complete during the freeze window, in which case they generate normal RUL
+        decrements via `_decrement_rul_for_completions`.
+
+        Δ_max = max_i Δ_maint(i) drives both `system_time` advancement and the delay
+        denominator of `R_MNT`. The flow-shop schedule is re-derived for all WIP
+        jobs honoring (a) each machine's frozen window, (b) flow-shop precedence,
+        (c) per-machine FIFO across jobs.
+        """
+        action_mask = self._get_mnt_action_mask().reshape(M_MAX, X_MAX)
+        force_mask = self._get_mnt_force_mask().reshape(M_MAX, X_MAX)
+        decoded = self._decode_mnt_action(action) & action_mask
+        decoded = decoded | force_mask  # forced corrective always wins
+
+        rul_before = self.RMS.rul.matrix.copy()
+        start_t = self.system_time
+
+        # Scenario A/B/C costs and per-machine downtime.
+        cost = 0.0
+        delta_per_machine = [0.0] * self.number_of_machines
+        broken_on_active = set(self.RMS.rul.is_broken_on_active(self.current_mode))
+        for i in range(self.number_of_machines):
+            for k in range(self.number_of_modes):
+                if decoded[i, k] == 0:
+                    continue
+                delta_ik = (self.rul_init - int(rul_before[i, k])) * self.tau_maint
+                if delta_ik > delta_per_machine[i]:
+                    delta_per_machine[i] = delta_ik
+                if k == self.current_mode and i in broken_on_active:
+                    cost += self.CM  # scenario B: corrective
+                else:
+                    cost += int(rul_before[i, k]) * self.CBM  # scenario C: preventive
+                self.RMS.rul.reset_couple(i, k)
+
+        delta_max = max(delta_per_machine) if delta_per_machine else 0.0
+        end_t = start_t + delta_max
+        if delta_max > 0:
+            self._apply_per_machine_freeze(start_t, delta_per_machine)
+            self.system_time = end_t
+            # Non-maintained machines may have completed jobs in (start_t, end_t]; charge
+            # those completions to RUL[i][current_mode]. Maintained machines saw their
+            # in-flight ct shifted out of this window, so they contribute nothing here.
+            self._decrement_rul_for_completions(self.current_mode)
+
+        delay = self.compute_maintenance_agent_reward(start_t, end_t, delta_max)
+        reward = -cost + delay
+        self.list_of_MNT_rewards.append(reward)
+        self.accumulated_MNT_reward += reward
+        self.rewards['MNT'] = reward
+
+        # Move any WIP whose last-machine completion is now within system_time to FNS,
+        # mirroring the SCD/RCF housekeeping so downstream reward windows stay consistent.
+        jobs_to_move = [j for j in self.RMS.work_in_progress_jobs
+                        if j.completion_times[-1] is not None and j.completion_times[-1] <= self.system_time]
+        for job in jobs_to_move:
+            self.RMS.work_in_progress_jobs.remove(job)
+            self.RMS.finished_jobs.append(job)
+
+    def _apply_per_machine_freeze(self, start_t: float, delta_per_machine: list) -> None:
+        """
+        Re-run the flow-shop schedule of all WIP jobs honoring per-machine freezes.
+
+        For each WIP job J (processed in original SCD-pick order ≡ ct[0] ascending),
+        for each machine i:
+          - If J was already done on machine i (`old_ct[i] <= start_t`): unchanged.
+          - Else if J was in progress on machine i at start_t (`old_ct[i] - op > start_t`
+            is false): pause-and-resume ⇒ `new_ct = old_ct + delta_per_machine[i]`.
+          - Else (J had not yet started on machine i): re-schedule respecting (a) the
+            freeze window `[start_t, start_t + delta_per_machine[i]]`, (b) flow-shop
+            precedence `>= prev_ct of same job`, (c) machine-FIFO `>= last WIP job's
+            new ct[i]`.
+        Finally, sync each `machine.available_time` with the post-recompute schedule.
+        """
+        sorted_wip = sorted(self.RMS.work_in_progress_jobs, key=lambda j: j.completion_times[0])
+        # Cursor: latest time machine i is busy as we walk the WIP queue. Seed maintained
+        # machines with their freeze end so even idle machines reflect their downtime.
+        machine_avail = [
+            start_t + delta_per_machine[i] if delta_per_machine[i] > 0 else 0.0
+            for i in range(self.number_of_machines)
+        ]
+        for job in sorted_wip:
+            prev_ct = 0.0  # this job's completion on machine i-1 (0 for i=0)
+            for i in range(self.number_of_machines):
+                old_ct = job.completion_times[i]
+                op = job.operationTimes[i]
+                if old_ct is None:
+                    prev_ct = 0.0
+                    continue
+                if old_ct <= start_t:
+                    # Already done before freeze; unchanged. Keep machine_avail consistent.
+                    machine_avail[i] = max(machine_avail[i], old_ct)
+                    prev_ct = old_ct
+                    continue
+                original_start_i = old_ct - op
+                if original_start_i < start_t:
+                    # In progress on machine i at start_t: paused for delta_i, resumes.
+                    new_ct = old_ct + delta_per_machine[i]
+                else:
+                    # Not yet started on machine i: respect freeze, precedence, machine FIFO.
+                    earliest_start = max(machine_avail[i], prev_ct, start_t + delta_per_machine[i])
+                    new_ct = earliest_start + op
+                job.completion_times[i] = new_ct
+                machine_avail[i] = new_ct
+                prev_ct = new_ct
+        # Sync available_time to the post-recompute machine cursor.
+        for i, machine in enumerate(self.RMS.device_layer.machines):
+            machine.available_time = max(machine.available_time, machine_avail[i])
+
+    def compute_maintenance_agent_reward(self, start_t, end_t, delta_total):
+        """Delay component of R_MNT: -(1/Δ_maint^total) × (TP_BF + TP_WIP + TP_FNS)."""
+        if delta_total <= 0:
+            return 0.0
+        tardiness = self._interval_tardiness(start_t, end_t)
+        return -(1.0 / delta_total) * tardiness
 
     def compute_reconfiguration_agent_reward(self, start_reconfiguration_time, end_reconfiguration_time, chosen_mode):
         tardiness_penality_BF = 0

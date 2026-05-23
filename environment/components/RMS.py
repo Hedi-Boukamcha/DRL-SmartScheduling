@@ -5,8 +5,12 @@ from .Job import Job
 import numpy as np
 import statistics
 import pandas as pd
-import random 
+import random
 import string
+
+M_MAX = 20
+X_MAX = 20
+
 
 class RMS:
     def __init__(self, job_buffers: JobBuffers, device_layer: DeviceLayer, work_in_progress_jobs: List[Job] = [], finished_jobs: List = []) -> None:
@@ -17,11 +21,15 @@ class RMS:
         self.device_layer = device_layer
         self.work_in_progress_jobs = work_in_progress_jobs
         self.finished_jobs = finished_jobs
+        # RUL state is attached by RMSEnv.reset() (see environment/components/RUL.py).
+        self.rul = None
 
-        self.global_minimums_RCF = {'ft1': 0, 'ft2': 0, 'ft3': 0, 'ft4': -4771.64496802094}
-        self.global_maximums_RCF ={'ft1': 24, 'ft2': 32.613989871791965, 'ft3': 4.999967757724088, 'ft4': 9363.481503349823}
+        # ft5 = min_i RUL[i][k] per mode (fr5_k from Notes_Agent_Maintenance_v4.docx §4.1).
+        # Bounds are [0, rul_init]; rul_init is set per-episode by RMSEnv via set_rul_bounds.
+        self.global_minimums_RCF = {'ft1': 0, 'ft2': 0, 'ft3': 0, 'ft4': -4771.64496802094, 'ft5': 0}
+        self.global_maximums_RCF ={'ft1': 24, 'ft2': 32.613989871791965, 'ft3': 4.999967757724088, 'ft4': 9363.481503349823, 'ft5': 20}
         # DataFrames to store the features for RCF and SCD
-        self.rcf_features_df = pd.DataFrame(columns=['ft1', 'ft2', 'ft3', 'ft4'])
+        self.rcf_features_df = pd.DataFrame(columns=['ft1', 'ft2', 'ft3', 'ft4', 'ft5'])
         self.scd_features_df = pd.DataFrame(columns=['ft1', 'ft2', 'ft3', 'ft4', 'ft5', 'ft6', 'ft7', 'ft8'])
 
         self.global_minimums_SCD = {'ft1': 1, 'ft2': 0, 'ft3': 1.952087411605241e-05, 'ft4': -6974.756485199153, 'ft5': 176.00711207960052, 
@@ -52,33 +60,36 @@ class RMS:
                 ft1.append(len(buffer))
                 total_current_unit_tardiness_cost = sum(job.unitTardinessPenalty for job in buffer if system_time > job.dueDate)
                 ft2.append(total_current_unit_tardiness_cost)
-                ft3.append(total_current_unit_tardiness_cost / len(buffer) if len(buffer) != 0 else 0)        
+                ft3.append(total_current_unit_tardiness_cost / len(buffer) if len(buffer) != 0 else 0)
                 ft4.append((sum(job.dueDate - sum(job.operationTimes) - system_time for job in buffer) / len(buffer)) if len(buffer) != 0 else 0)
 
-            # Store the raw features in the DataFrame
-            new_rcf_row = pd.DataFrame({'ft1': [ft1], 'ft2': [ft2], 'ft3': [ft3], 'ft4': [ft4]})
+            # fr5_k = min_i RUL[i][k] per mode (Notes_Agent_Maintenance_v4.docx §4.1).
+            if self.rul is not None:
+                ft5 = [int(v) for v in self.rul.min_per_mode()]
+            else:
+                ft5 = [self.global_maximums_RCF['ft5']] * len(self.job_buffers.job_buffers)
+
+            new_rcf_row = pd.DataFrame({'ft1': [ft1], 'ft2': [ft2], 'ft3': [ft3], 'ft4': [ft4], 'ft5': [ft5]})
             self.rcf_features_df = pd.concat([self.rcf_features_df, new_rcf_row], ignore_index=True)
 
-            # Iterate through each feature and calculate statistics
-            features = [ft1, ft2, ft3, ft4]
+            features = [ft1, ft2, ft3, ft4, ft5]
+            feature_names = ['ft1', 'ft2', 'ft3', 'ft4', 'ft5']
 
-            # Feature names corresponding to the input list order
-            feature_names = ['ft1', 'ft2', 'ft3', 'ft4']
-
-            # Apply Min-Max Scaling to each list in the input features
             scaled_features = []
             for feature, values in zip(feature_names, features):
-                # Apply scaling to each value in the feature's list
                 scaled_values = [self.min_max_scale_RCF(val, feature) for val in values]
                 scaled_features.append(scaled_values)
 
-            for idx, feature in enumerate(scaled_features):
+            for feature in scaled_features:
                 maximum = max(feature)
                 minimum = min(feature)
                 average = statistics.mean(feature)
-                stdev = statistics.stdev(feature)
+                stdev = statistics.stdev(feature) if len(feature) > 1 else 0
                 obs_list.extend([maximum, minimum, average, stdev])
-            
+
+        if agent == 'MNT':
+            return self._get_observation_mnt(system_time, current_mode)
+
         if agent == 'SCD':
             ft2, ft3, ft4, ft5, ft6, ft7, ft8 = [], [], [], [], [], [], []
             current_buffer = self.job_buffers.job_buffers[current_mode]
@@ -139,6 +150,56 @@ class RMS:
             scaled_non_zero_count_ft2 = self.min_max_scale_SCD(non_zero_count_ft2, 'non_zero_count')
             obs_list.extend([scaled_zero_count_ft2, scaled_non_zero_count_ft2])
         return np.array(obs_list, dtype=np.float64)
+
+    def _get_observation_mnt(self, system_time: int, current_mode: int) -> np.ndarray:
+        """
+        Build the 580-dim padded observation for the MNT agent per Notes_Agent_Maintenance_v4.docx §3.5.
+
+        Layout (concatenated): fm1 (X_max=20, one-hot, zero-padded) | fm2 (m_max*X_max=400, RUL
+        matrix flattened, -1 sentinel) | fm3..fm5 (per-machine WIP stats, 3*m_max=60) |
+        fm6..fm8 (per-mode buffer stats, 3*X_max=60) | mask_machines (m_max=20) | mask_modes
+        (X_max=20). Total = 20 + 400 + 60 + 60 + 20 + 20 = 580.
+        """
+        m = self.rul.m if self.rul is not None else len(self.device_layer.machines)
+        X = self.rul.X if self.rul is not None else len(self.job_buffers.job_buffers)
+
+        fm1 = np.zeros(X_MAX, dtype=np.float64)
+        if 0 <= current_mode < X:
+            fm1[current_mode] = 1.0
+
+        fm2 = np.full((M_MAX, X_MAX), -1.0, dtype=np.float64)
+        if self.rul is not None:
+            fm2[:m, :X] = self.rul.matrix.astype(np.float64)
+
+        fm3 = np.full(M_MAX, -1.0, dtype=np.float64)
+        fm4 = np.full(M_MAX, -1.0, dtype=np.float64)
+        fm5 = np.full(M_MAX, -1.0, dtype=np.float64)
+        for i in range(m):
+            wip_on_i = [job for job in self.work_in_progress_jobs
+                        if job.completion_times[i] is not None and job.completion_times[i] > system_time]
+            n_i = len(wip_on_i)
+            penalty_sum = sum(job.unitTardinessPenalty for job in wip_on_i)
+            fm3[i] = n_i
+            fm4[i] = penalty_sum
+            fm5[i] = penalty_sum / n_i if n_i > 0 else 0.0
+
+        fm6 = np.full(X_MAX, -1.0, dtype=np.float64)
+        fm7 = np.full(X_MAX, -1.0, dtype=np.float64)
+        fm8 = np.full(X_MAX, -1.0, dtype=np.float64)
+        for k in range(X):
+            buf = self.job_buffers.job_buffers[k]
+            n_k = len(buf)
+            penalty_sum = sum(job.unitTardinessPenalty for job in buf)
+            fm6[k] = n_k
+            fm7[k] = penalty_sum
+            fm8[k] = penalty_sum / n_k if n_k > 0 else 0.0
+
+        mask_machines = np.zeros(M_MAX, dtype=np.float64)
+        mask_machines[:m] = 1.0
+        mask_modes = np.zeros(X_MAX, dtype=np.float64)
+        mask_modes[:X] = 1.0
+
+        return np.concatenate([fm1, fm2.reshape(-1), fm3, fm4, fm5, fm6, fm7, fm8, mask_machines, mask_modes]).astype(np.float64)
 
     def generate_reconfiguration(self, strategy: int, system_time: int, buffer_off_index_list: list[int]) -> int:
         """
