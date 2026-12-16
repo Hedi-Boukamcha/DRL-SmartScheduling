@@ -253,7 +253,6 @@ class RMSEnv(AECEnv):
         for i in self.RMS.rul.is_broken_on_active(self.current_mode):
             mask[i * X_MAX + self.current_mode] = 1
         return mask
-
     def get_action_mask(self, agent):
         if agent == 'RCF':
             return np.ones(4, dtype=np.int8)

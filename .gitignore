@@ -18,3 +18,4 @@ new_instances/3_train_instance_per_type_all_n_m_X_arrival_rate_nb_f_nb_e.csv
 __pycache__/
 Notes_Agent_Maintenance_v4.docx
 step_function_log.txt
+/venv

@@ -222,7 +222,7 @@ parser.add_argument(
 parser.add_argument(
     "--num-gpus-per-learner",
     type=int,
-    default=1,
+    default=0,
     help="Number of GPUs to allocate per learner."
 )
 parser.add_argument(
@@ -383,7 +383,7 @@ if __name__ == "__main__":
         PPOConfig()
         # ===== ENVIRONNEMENT PRINCIPAL TRAINING =====
         .environment("RMS_train", disable_env_checking=True)
-        .resources(num_gpus=1)
+        .resources(num_gpus=0)
         # ===== ACCÉLÉRATION DES ROLLLOUTS (SAMPLING) PAR MULTI-CPUS ET MULTI-ENVS =====
         .env_runners(
             num_env_runners=args.num_env_runners,                     # E.g., 8, 16, 32 (nombre de workers sampling, = CPUs dédiés sampling)
